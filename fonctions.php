@@ -76,7 +76,74 @@ function bioscope_supprimer_revision(int $fiche_id): void {
 }
 
 /* =========================
-   REQUÊTES FICHES / CATÉGORIES / TAGS
+   IMAGES DE FICHES (ADMIN)
+   ========================= */
+
+function bioscope_uploader_image_fiche(array $fichier, string &$erreur): ?string {
+    $erreur = '';
+    if (!isset($fichier['error']) || $fichier['error'] === UPLOAD_ERR_NO_FILE) {
+        return null;
+    }
+    if ($fichier['error'] !== UPLOAD_ERR_OK) {
+        $erreur = 'Erreur lors du téléversement de l\'image.';
+        return null;
+    }
+    if ($fichier['size'] > 3 * 1024 * 1024) {
+        $erreur = 'L\'image dépasse la taille maximale autorisée (3 Mo).';
+        return null;
+    }
+
+    $finfo = finfo_open(FILEINFO_MIME_TYPE);
+    $mime = $finfo ? finfo_file($finfo, $fichier['tmp_name']) : '';
+    if ($finfo) {
+        finfo_close($finfo);
+    }
+
+    $extensions_autorisees = [
+        'image/jpeg' => 'jpg',
+        'image/png'  => 'png',
+        'image/webp' => 'webp',
+        'image/gif'  => 'gif'
+    ];
+
+    if (!isset($extensions_autorisees[$mime])) {
+        $erreur = 'Format d\'image non autorisé (utilisez JPG, PNG, WEBP ou GIF).';
+        return null;
+    }
+
+    $dossier_uploads = __DIR__ . '/uploads';
+    if (!is_dir($dossier_uploads) && !@mkdir($dossier_uploads, 0755, true)) {
+        $erreur = 'Impossible de créer le dossier uploads.';
+        return null;
+    }
+
+    $nom_fichier = 'fiche_' . uniqid('', true) . '.' . $extensions_autorisees[$mime];
+    $chemin_complet = $dossier_uploads . '/' . $nom_fichier;
+
+    if (!move_uploaded_file($fichier['tmp_name'], $chemin_complet)) {
+        $erreur = 'Impossible d\'enregistrer l\'image sur le serveur.';
+        return null;
+    }
+
+    return 'uploads/' . $nom_fichier;
+}
+
+function bioscope_supprimer_fichier_image(?string $image_path): void {
+    if (!$image_path) {
+        return;
+    }
+    $chemin_normalise = str_replace('\\', '/', $image_path);
+    if (strpos($chemin_normalise, 'uploads/') !== 0 || strpos($chemin_normalise, '..') !== false) {
+        return;
+    }
+    $full = __DIR__ . '/' . $chemin_normalise;
+    if (is_file($full)) {
+        @unlink($full);
+    }
+}
+
+/* =========================
+   REQUÊTES FICHES / CATÉGORIES / TAGS / QUIZ
    ========================= */
 
 function bioscope_get_categories(mysqli $db): array {
@@ -121,11 +188,13 @@ function bioscope_get_tags_par_fiche(mysqli $db, int $fiche_id): array {
     return $tags;
 }
 
-function bioscope_get_fiches(mysqli $db, int $categorie_id = 0, string $echelle = ''): array {
+function bioscope_get_fiches(mysqli $db, int $categorie_id = 0, string $echelle = '', string $recherche = ''): array {
     $fiches = [];
-    $sql = 'SELECT f.id, f.categorie_id, f.echelle, f.titre, f.taille, f.comparaison, f.anecdote, c.nom AS categorie_nom
+    $sql = 'SELECT DISTINCT f.id, f.categorie_id, f.echelle, f.titre, f.taille, f.comparaison, f.anecdote, f.image_path, c.nom AS categorie_nom
             FROM fiches f
             INNER JOIN categories c ON c.id = f.categorie_id
+            LEFT JOIN fiche_tag ft ON ft.fiche_id = f.id
+            LEFT JOIN tags t ON t.id = ft.tag_id
             WHERE 1=1';
     $types = '';
     $params = [];
@@ -139,6 +208,16 @@ function bioscope_get_fiches(mysqli $db, int $categorie_id = 0, string $echelle 
         $sql .= ' AND f.echelle = ?';
         $types .= 's';
         $params[] = $echelle;
+    }
+    if ($recherche !== '') {
+        $motif = '%' . $recherche . '%';
+        $sql .= ' AND (f.titre LIKE ? OR f.taille LIKE ? OR f.comparaison LIKE ? OR f.anecdote LIKE ? OR t.nom LIKE ?)';
+        $types .= 'sssss';
+        $params[] = $motif;
+        $params[] = $motif;
+        $params[] = $motif;
+        $params[] = $motif;
+        $params[] = $motif;
     }
     $sql .= ' ORDER BY f.id ASC';
 
@@ -159,6 +238,18 @@ function bioscope_get_fiches(mysqli $db, int $categorie_id = 0, string $echelle 
         mysqli_stmt_close($stmt);
     }
     return $fiches;
+}
+
+function bioscope_get_quiz_questions(mysqli $db): array {
+    $questions = [];
+    $res = mysqli_query($db, 'SELECT id, question, choix_a, choix_b, choix_c, bonne_reponse FROM quiz_questions ORDER BY id ASC');
+    if ($res) {
+        while ($row = mysqli_fetch_assoc($res)) {
+            $questions[] = $row;
+        }
+        mysqli_free_result($res);
+    }
+    return $questions;
 }
 
 /* =========================

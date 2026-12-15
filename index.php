@@ -2,7 +2,6 @@
 require_once __DIR__ . '/fonctions.php';
 bioscope_demarrer_session();
 
-// Actions sur les cookies "Fiches à réviser" (avant tout affichage HTML)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cookie_action'])) {
     $c_action = $_POST['cookie_action'];
     $fiche_id = (int) ($_POST['fiche_id'] ?? 0);
@@ -20,6 +19,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cookie_action'])) {
     if (!empty($_SERVER['QUERY_STRING'])) {
         $redirect .= '?' . $_SERVER['QUERY_STRING'];
     }
+    if ($fiche_id > 0 && $c_action !== 'supprimer') {
+        $redirect .= '#fiche-' . $fiche_id;
+    }
     header('Location: ' . $redirect);
     exit;
 }
@@ -33,12 +35,13 @@ if (!$db) {
 
 $filtre_cat = (int) ($_GET['categorie'] ?? 0);
 $filtre_echelle = trim($_GET['echelle'] ?? '');
+$recherche = trim($_GET['q'] ?? '');
 
 $categories = $db ? bioscope_get_categories($db) : [];
-$fiches = $db ? bioscope_get_fiches($db, $filtre_cat, $filtre_echelle) : [];
+$fiches = $db ? bioscope_get_fiches($db, $filtre_cat, $filtre_echelle, $recherche) : [];
 $toutes_fiches = $db ? bioscope_get_fiches($db) : [];
+$quiz_questions = $db ? bioscope_get_quiz_questions($db) : [];
 
-// Liste unique des échelles disponibles
 $echelles = [];
 foreach ($toutes_fiches as $tf) {
     if (!in_array($tf['echelle'], $echelles, true)) {
@@ -50,6 +53,24 @@ $revision_cookie = bioscope_lire_cookie_revision();
 $fiches_par_id = [];
 foreach ($toutes_fiches as $tf) {
     $fiches_par_id[(int) $tf['id']] = $tf;
+}
+
+$quiz_meta_js = [];
+foreach ($quiz_questions as $index => $qq) {
+    $champ = 'q_' . (int) $qq['id'];
+    $lettre = $qq['bonne_reponse'];
+    $texte_bonne = $qq['choix_a'];
+    if ($lettre === 'b') {
+        $texte_bonne = $qq['choix_b'];
+    } elseif ($lettre === 'c') {
+        $texte_bonne = $qq['choix_c'];
+    }
+    $quiz_meta_js[$champ] = [
+        'numero' => $index + 1,
+        'question' => $qq['question'],
+        'bonne' => $lettre,
+        'texte_bonne' => strtoupper($lettre) . ' — ' . $texte_bonne
+    ];
 }
 
 if ($db) {
@@ -67,7 +88,10 @@ if ($db) {
 <body>
     <header class="topbar">
         <div class="container nav-flex">
-            <a href="index.php" class="logo">BioScope</a>
+            <a href="index.php" class="logo">
+                <img src="assets/logo.png" alt="Logo BioScope" class="logo-img">
+                <span>BioScope</span>
+            </a>
             <nav>
                 <a href="index.php" class="active">Explorer</a>
                 <a href="#revision">Ma liste de révision (<?= count($revision_cookie) ?>)</a>
@@ -100,9 +124,13 @@ if ($db) {
             </div>
         <?php endif; ?>
 
-        <!-- FILTRES -->
+        <!-- RECHERCHE + FILTRES -->
         <section class="card">
             <form method="get" action="index.php" class="inline-form">
+                <label>Recherche :
+                    <input type="search" name="q" value="<?= e($recherche) ?>" placeholder="Ex. bactérie, µm, plante, séquoia...">
+                </label>
+
                 <label>Catégorie :
                     <select name="categorie">
                         <option value="0">Toutes</option>
@@ -125,7 +153,7 @@ if ($db) {
                     </select>
                 </label>
 
-                <button type="submit" class="btn btn-primary">Filtrer</button>
+                <button type="submit" class="btn btn-primary">Rechercher / Filtrer</button>
                 <a href="index.php" class="btn btn-secondary">Réinitialiser</a>
             </form>
         </section>
@@ -133,24 +161,33 @@ if ($db) {
         <!-- GRILLE DES FICHES -->
         <section class="cards-grid">
             <?php if (empty($fiches)): ?>
-                <p>Aucune fiche ne correspond à votre sélection.</p>
+                <p>Aucune fiche ne correspond à votre recherche ou sélection.</p>
             <?php else: ?>
                 <?php foreach ($fiches as $fiche): ?>
                     <?php $fid = (int) $fiche['id']; ?>
-                    <article class="card fiche-card">
-                        <div class="fiche-header">
-                            <span class="badge-echelle"><?= e($fiche['echelle']) ?></span>
-                            <span class="badge-cat"><?= e($fiche['categorie_nom']) ?></span>
-                        </div>
-                        <h2><?= e($fiche['titre']) ?></h2>
-                        <p class="taille-box"><strong>Taille :</strong> <?= e($fiche['taille']) ?></p>
-                        <p><strong>Comparaison :</strong> <?= e($fiche['comparaison']) ?></p>
-                        <p><strong>Anecdote :</strong> <?= e($fiche['anecdote']) ?></p>
+                    <article id="fiche-<?= $fid ?>" class="card fiche-card">
+                        <div>
+                            <div class="fiche-header">
+                                <span class="badge-echelle"><?= e($fiche['echelle']) ?></span>
+                                <span class="badge-cat"><?= e($fiche['categorie_nom']) ?></span>
+                            </div>
 
-                        <div class="tags-list">
-                            <?php foreach ($fiche['tags'] as $tg): ?>
-                                <span class="tag-badge">#<?= e($tg['nom']) ?></span>
-                            <?php endforeach; ?>
+                            <?php if (!empty($fiche['image_path'])): ?>
+                                <div class="fiche-media">
+                                    <img src="<?= e($fiche['image_path']) ?>" alt="<?= e($fiche['titre']) ?>" class="fiche-img">
+                                </div>
+                            <?php endif; ?>
+
+                            <h2><?= e($fiche['titre']) ?></h2>
+                            <p class="taille-box"><strong>Taille :</strong> <?= e($fiche['taille']) ?></p>
+                            <p><strong>Comparaison :</strong> <?= e($fiche['comparaison']) ?></p>
+                            <p><strong>Anecdote :</strong> <?= e($fiche['anecdote']) ?></p>
+
+                            <div class="tags-list">
+                                <?php foreach ($fiche['tags'] as $tg): ?>
+                                    <span class="tag-badge">#<?= e($tg['nom']) ?></span>
+                                <?php endforeach; ?>
+                            </div>
                         </div>
 
                         <div class="fiche-footer">
@@ -172,7 +209,7 @@ if ($db) {
         <!-- SECTION COOKIES : FICHES À RÉVISER -->
         <section id="revision" class="card">
             <h2>Fiches à réviser (Cookie navigateur)</h2>
-            <p>Votre liste personnelle est sauvegardée dans un cookie sur votre navigateur.</p>
+            <p>Votre liste personnelle est sauvegardée dans un cookie sur votre navigateur. Cliquez sur le nom d'une fiche pour la retrouver directement.</p>
 
             <?php if (empty($revision_cookie)): ?>
                 <p>Aucune fiche dans votre liste de révision pour le moment.</p>
@@ -191,7 +228,11 @@ if ($db) {
                             <?php if (isset($fiches_par_id[$fid])): ?>
                                 <?php $f_rev = $fiches_par_id[$fid]; ?>
                                 <tr>
-                                    <td><?= e($f_rev['titre']) ?></td>
+                                    <td>
+                                        <a href="#fiche-<?= (int) $fid ?>" class="fiche-link" data-fiche-target="fiche-<?= (int) $fid ?>">
+                                            <?= e($f_rev['titre']) ?>
+                                        </a>
+                                    </td>
                                     <td><?= e($f_rev['echelle']) ?></td>
                                     <td>
                                         <form method="post" action="index.php" class="inline-form">
@@ -219,54 +260,106 @@ if ($db) {
             <?php endif; ?>
         </section>
 
-        <!-- MINI-QUIZ EN JS NATIF (VANILLA) -->
+        <!-- MINI-QUIZ DYNAMIQUE EN JS NATIF -->
         <section id="quiz" class="card">
             <h2>Mini-Quiz sur les échelles du vivant</h2>
-            <form id="bioscope-quiz-form" class="form-stack">
-                <div class="quiz-question">
-                    <p><strong>1. Quelle est l'ordre de grandeur de la bactérie <em>Escherichia coli</em> ?</strong></p>
-                    <label><input type="radio" name="q1" value="a"> Environ 2 µm</label>
-                    <label><input type="radio" name="q1" value="b"> Environ 2 cm</label>
-                    <label><input type="radio" name="q1" value="c"> Environ 2 m</label>
-                </div>
+            <?php if (empty($quiz_questions)): ?>
+                <p>Aucune question disponible pour le moment.</p>
+            <?php else: ?>
+                <form id="bioscope-quiz-form" class="form-stack">
+                    <?php foreach ($quiz_questions as $index => $qq): ?>
+                        <?php $champ = 'q_' . (int) $qq['id']; ?>
+                        <div class="quiz-question">
+                            <p><strong><?= ($index + 1) ?>. <?= e($qq['question']) ?></strong></p>
+                            <label><input type="radio" name="<?= e($champ) ?>" value="a"> <?= e($qq['choix_a']) ?></label>
+                            <label><input type="radio" name="<?= e($champ) ?>" value="b"> <?= e($qq['choix_b']) ?></label>
+                            <label><input type="radio" name="<?= e($champ) ?>" value="c"> <?= e($qq['choix_c']) ?></label>
+                        </div>
+                    <?php endforeach; ?>
 
-                <div class="quiz-question">
-                    <p><strong>2. À quelle échelle appartient une cellule végétale de feuille (~30 µm) ?</strong></p>
-                    <label><input type="radio" name="q2" value="a"> Organisme</label>
-                    <label><input type="radio" name="q2" value="b"> Cellulaire</label>
-                    <label><input type="radio" name="q2" value="c"> Planétaire</label>
-                </div>
-
-                <div class="quiz-question">
-                    <p><strong>3. Quelle hauteur peut atteindre un Séquoia géant ?</strong></p>
-                    <label><input type="radio" name="q3" value="a"> 80 à 100 cm</label>
-                    <label><input type="radio" name="q3" value="b"> 8 à 10 m</label>
-                    <label><input type="radio" name="q3" value="c"> 80 à 100 m</label>
-                </div>
-
-                <button type="submit" class="btn btn-primary">Vérifier mon score</button>
-            </form>
-            <p id="quiz-resultat" class="quiz-score" aria-live="polite"></p>
+                    <div class="actions-row">
+                        <button type="submit" class="btn btn-primary">Vérifier mon score</button>
+                        <button type="button" id="quiz-reset-btn" class="btn btn-secondary">Réinitialiser le quiz</button>
+                    </div>
+                </form>
+                <div id="quiz-resultat" class="quiz-resultat-box" aria-live="polite"></div>
+            <?php endif; ?>
         </section>
     </main>
 
     <script>
-        document.getElementById('bioscope-quiz-form').addEventListener('submit', function (event) {
-            event.preventDefault();
-            var reponses = { q1: 'a', q2: 'b', q3: 'c' };
-            var score = 0;
-            var total = 3;
-
-            Object.keys(reponses).forEach(function (question) {
-                var coche = document.querySelector('input[name="' + question + '"]:checked');
-                if (coche && coche.value === reponses[question]) {
-                    score++;
+        (function () {
+            // Mise en surbrillance douce de la fiche lorsqu'on clique dessus dans "Fiches à réviser"
+            function surlignerFiche(id) {
+                var carte = document.getElementById(id);
+                if (!carte) {
+                    return;
                 }
+                carte.classList.remove('fiche-highlight');
+                void carte.offsetWidth;
+                carte.classList.add('fiche-highlight');
+            }
+
+            document.querySelectorAll('.fiche-link').forEach(function (lien) {
+                lien.addEventListener('click', function () {
+                    var cible = lien.getAttribute('data-fiche-target');
+                    if (cible) {
+                        surlignerFiche(cible);
+                    }
+                });
             });
 
+            if (window.location.hash && window.location.hash.indexOf('#fiche-') === 0) {
+                surlignerFiche(window.location.hash.slice(1));
+            }
+
+            // Quiz : calcul score, affichage des bonnes réponses et réinitialisation
+            var form = document.getElementById('bioscope-quiz-form');
+            var resetBtn = document.getElementById('quiz-reset-btn');
             var zone = document.getElementById('quiz-resultat');
-            zone.textContent = 'Votre score : ' + score + ' / ' + total + (score === total ? ' — Excellent !' : ' — Relisez les fiches pour progresser.');
-        });
+            if (!form || !zone) {
+                return;
+            }
+
+            var meta = <?= json_encode($quiz_meta_js, JSON_UNESCAPED_UNICODE) ?>;
+
+            form.addEventListener('submit', function (event) {
+                event.preventDefault();
+                var score = 0;
+                var champs = Object.keys(meta);
+                var total = champs.length;
+                var lignesHtml = '';
+
+                champs.forEach(function (champ) {
+                    var info = meta[champ];
+                    var coche = form.querySelector('input[name="' + champ + '"]:checked');
+                    var valeurChoisie = coche ? coche.value : null;
+                    var estJuste = (valeurChoisie === info.bonne);
+
+                    if (estJuste) {
+                        score++;
+                    }
+
+                    lignesHtml += '<li class="' + (estJuste ? 'rep-ok' : 'rep-ko') + '">'
+                        + '<strong>Question ' + info.numero + ' :</strong> '
+                        + (estJuste ? 'Bonne réponse (' + info.texte_bonne + ')' : 'Réponse attendue : ' + info.texte_bonne)
+                        + '</li>';
+                });
+
+                var resume = '<p class="quiz-score">Votre score : ' + score + ' / ' + total
+                    + (score === total ? ' — Excellent !' : ' — Relisez les fiches pour progresser.')
+                    + '</p>';
+
+                zone.innerHTML = resume + '<ul class="quiz-correction-list">' + lignesHtml + '</ul>';
+            });
+
+            if (resetBtn) {
+                resetBtn.addEventListener('click', function () {
+                    form.reset();
+                    zone.innerHTML = '';
+                });
+            }
+        })();
     </script>
 </body>
 </html>

@@ -145,7 +145,10 @@ if ($db) {
 <body>
     <header class="topbar">
         <div class="container nav-flex">
-            <a href="index.php" class="logo">BioScope</a>
+            <a href="index.php" class="logo">
+                <img src="assets/logo.png" alt="Logo BioScope" class="logo-img">
+                <span>BioScope</span>
+            </a>
             <nav>
                 <a href="index.php">Explorer</a>
                 <a href="compte.php" class="active">Compte</a>

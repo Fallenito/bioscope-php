@@ -37,6 +37,7 @@ if (!$has_error) {
                 taille VARCHAR(100) NOT NULL,
                 comparaison VARCHAR(255) NOT NULL,
                 anecdote TEXT NOT NULL,
+                image_path VARCHAR(255) DEFAULT NULL,
                 CONSTRAINT fk_fiches_categorie
                     FOREIGN KEY (categorie_id) REFERENCES categories(id)
                     ON DELETE CASCADE ON UPDATE CASCADE
@@ -65,6 +66,15 @@ if (!$has_error) {
                 email VARCHAR(150) NOT NULL UNIQUE,
                 mot_de_passe VARCHAR(255) NOT NULL,
                 role ENUM('user', 'admin') NOT NULL DEFAULT 'user'
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS quiz_questions (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                question TEXT NOT NULL,
+                choix_a VARCHAR(255) NOT NULL,
+                choix_b VARCHAR(255) NOT NULL,
+                choix_c VARCHAR(255) NOT NULL,
+                bonne_reponse ENUM('a', 'b', 'c') NOT NULL
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         ];
 
@@ -73,6 +83,26 @@ if (!$has_error) {
                 $has_error = true;
                 $messages[] = 'Erreur lors de la création d\'une table.';
                 break;
+            }
+        }
+
+        // Si la table fiches existait déjà sans image_path, ajoute la colonne proprement
+        if (!$has_error) {
+            $res_col = mysqli_query($db, "SHOW COLUMNS FROM fiches LIKE 'image_path'");
+            if ($res_col) {
+                $col_exists = mysqli_num_rows($res_col) > 0;
+                mysqli_free_result($res_col);
+                if (!$col_exists) {
+                    mysqli_query($db, 'ALTER TABLE fiches ADD COLUMN image_path VARCHAR(255) DEFAULT NULL AFTER anecdote');
+                }
+            }
+        }
+
+        // Dossier uploads
+        if (!$has_error) {
+            $upload_dir = __DIR__ . '/uploads';
+            if (!is_dir($upload_dir)) {
+                @mkdir($upload_dir, 0755, true);
             }
         }
 
@@ -88,7 +118,7 @@ if (!$has_error) {
                 mysqli_query($db, "INSERT INTO categories (nom) VALUES ('Microscopique'), ('Cellulaire'), ('Organisme')");
                 mysqli_query($db, "INSERT INTO tags (nom) VALUES ('ADN'), ('Bactérie'), ('Plante'), ('Échelle nanométrique')");
 
-                $stmt_fiche = mysqli_prepare($db, 'INSERT INTO fiches (categorie_id, echelle, titre, taille, comparaison, anecdote) VALUES (?, ?, ?, ?, ?, ?)');
+                $stmt_fiche = mysqli_prepare($db, 'INSERT INTO fiches (categorie_id, echelle, titre, taille, comparaison, anecdote, image_path) VALUES (?, ?, ?, ?, ?, ?, ?)');
                 if ($stmt_fiche) {
                     $cat1 = 1;
                     $ech1 = 'Microscopique';
@@ -96,7 +126,8 @@ if (!$has_error) {
                     $tai1 = '~2 µm';
                     $cmp1 = 'Environ 40 fois plus petite que l\'épaisseur d\'un cheveu humain';
                     $ane1 = 'Elle se divise en environ 20 minutes dans des conditions idéales.';
-                    mysqli_stmt_bind_param($stmt_fiche, 'isssss', $cat1, $ech1, $tit1, $tai1, $cmp1, $ane1);
+                    $img1 = null;
+                    mysqli_stmt_bind_param($stmt_fiche, 'issssss', $cat1, $ech1, $tit1, $tai1, $cmp1, $ane1, $img1);
                     mysqli_stmt_execute($stmt_fiche);
                     $fiche1_id = mysqli_insert_id($db);
 
@@ -106,7 +137,8 @@ if (!$has_error) {
                     $tai2 = '~30 µm';
                     $cmp2 = 'Comparable à un grain de pollen fin';
                     $ane2 = 'Sa paroi cellulosique lui donne sa rigidité et permet la turgescence.';
-                    mysqli_stmt_bind_param($stmt_fiche, 'isssss', $cat2, $ech2, $tit2, $tai2, $cmp2, $ane2);
+                    $img2 = null;
+                    mysqli_stmt_bind_param($stmt_fiche, 'issssss', $cat2, $ech2, $tit2, $tai2, $cmp2, $ane2, $img2);
                     mysqli_stmt_execute($stmt_fiche);
                     $fiche2_id = mysqli_insert_id($db);
 
@@ -116,13 +148,13 @@ if (!$has_error) {
                     $tai3 = '~80 à 100 m';
                     $cmp3 = 'Plus haut qu\'un immeuble de 25 étages';
                     $ane3 = 'Son écorce épaisse et riche en tanins résiste naturellement au feu.';
-                    mysqli_stmt_bind_param($stmt_fiche, 'isssss', $cat3, $ech3, $tit3, $tai3, $cmp3, $ane3);
+                    $img3 = null;
+                    mysqli_stmt_bind_param($stmt_fiche, 'issssss', $cat3, $ech3, $tit3, $tai3, $cmp3, $ane3, $img3);
                     mysqli_stmt_execute($stmt_fiche);
                     $fiche3_id = mysqli_insert_id($db);
 
                     mysqli_stmt_close($stmt_fiche);
 
-                    // Associations many-to-many
                     $stmt_ft = mysqli_prepare($db, 'INSERT IGNORE INTO fiche_tag (fiche_id, tag_id) VALUES (?, ?)');
                     if ($stmt_ft) {
                         $pairs = [
@@ -143,7 +175,36 @@ if (!$has_error) {
                 $messages[] = 'Catégories, tags et fiches d\'exemple insérés.';
             }
 
-            // Compte admin par défaut s'il n'existe pas encore
+            // Questions initiales du quiz si quiz_questions est vide
+            $res_q = mysqli_query($db, 'SELECT COUNT(*) AS total FROM quiz_questions');
+            $row_q = $res_q ? mysqli_fetch_assoc($res_q) : ['total' => 0];
+            if ($res_q) {
+                mysqli_free_result($res_q);
+            }
+
+            if ((int) $row_q['total'] === 0) {
+                $stmt_q = mysqli_prepare($db, 'INSERT INTO quiz_questions (question, choix_a, choix_b, choix_c, bonne_reponse) VALUES (?, ?, ?, ?, ?)');
+                if ($stmt_q) {
+                    $questions_init = [
+                        ['Quelle est l\'ordre de grandeur de la bactérie Escherichia coli ?', 'Environ 2 µm', 'Environ 2 cm', 'Environ 2 m', 'a'],
+                        ['À quelle échelle appartient une cellule végétale de feuille (~30 µm) ?', 'Organisme', 'Cellulaire', 'Planétaire', 'b'],
+                        ['Quelle hauteur peut atteindre un Séquoia géant ?', '80 à 100 cm', '8 à 10 m', '80 à 100 m', 'c']
+                    ];
+                    foreach ($questions_init as $qi) {
+                        $qq = $qi[0];
+                        $ca = $qi[1];
+                        $cb = $qi[2];
+                        $cc = $qi[3];
+                        $br = $qi[4];
+                        mysqli_stmt_bind_param($stmt_q, 'sssss', $qq, $ca, $cb, $cc, $br);
+                        mysqli_stmt_execute($stmt_q);
+                    }
+                    mysqli_stmt_close($stmt_q);
+                    $messages[] = 'Questions initiales du mini-quiz insérées.';
+                }
+            }
+
+            // Compte admin par défaut
             $check_admin = mysqli_prepare($db, 'SELECT id FROM utilisateurs WHERE email = ? LIMIT 1');
             if ($check_admin) {
                 $admin_email = 'admin@bioscope.local';
@@ -166,7 +227,7 @@ if (!$has_error) {
             }
 
             if (!$has_error) {
-                $messages[] = 'Installation terminée avec succès.';
+                $messages[] = 'Installation / mise à jour terminée avec succès.';
             }
         }
         mysqli_close($db);

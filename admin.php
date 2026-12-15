@@ -2,7 +2,6 @@
 require_once __DIR__ . '/fonctions.php';
 bioscope_demarrer_session();
 
-// Protection stricte de la route admin
 if (($_SESSION['role'] ?? '') !== 'admin') {
     http_response_code(403);
     echo '<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><title>Accès refusé</title><link rel="stylesheet" href="style.css"></head><body><main class="container"><h1>403 — Accès réservé aux administrateurs</h1><p><a href="compte.php">Se connecter avec un compte administrateur</a> | <a href="index.php">Retour à l\'accueil</a></p></main></body></html>';
@@ -128,7 +127,7 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    /* --- CRUD FICHES + MANY-TO-MANY TAGS --- */
+    /* --- CRUD FICHES + IMAGE + MANY-TO-MANY TAGS --- */
     if ($action === 'fiche_ajouter') {
         $categorie_id = (int) ($_POST['categorie_id'] ?? 0);
         $echelle = trim($_POST['echelle'] ?? '');
@@ -138,21 +137,32 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $anecdote = trim($_POST['anecdote'] ?? '');
         $tag_ids = $_POST['tags'] ?? [];
 
+        $erreur_img = '';
+        $image_path = !empty($_FILES['image']) ? bioscope_uploader_image_fiche($_FILES['image'], $erreur_img) : null;
+        if ($erreur_img !== '') {
+            $erreurs[] = $erreur_img;
+        }
+
         if ($categorie_id <= 0 || $echelle === '' || $titre === '' || $taille === '' || $comparaison === '' || $anecdote === '') {
             $erreurs[] = 'Tous les champs de la fiche sont obligatoires.';
-        } else {
-            $stmt = mysqli_prepare($db, 'INSERT INTO fiches (categorie_id, echelle, titre, taille, comparaison, anecdote) VALUES (?, ?, ?, ?, ?, ?)');
+        }
+
+        if (empty($erreurs)) {
+            $stmt = mysqli_prepare($db, 'INSERT INTO fiches (categorie_id, echelle, titre, taille, comparaison, anecdote, image_path) VALUES (?, ?, ?, ?, ?, ?, ?)');
             if ($stmt) {
-                mysqli_stmt_bind_param($stmt, 'isssss', $categorie_id, $echelle, $titre, $taille, $comparaison, $anecdote);
+                mysqli_stmt_bind_param($stmt, 'issssss', $categorie_id, $echelle, $titre, $taille, $comparaison, $anecdote, $image_path);
                 if (mysqli_stmt_execute($stmt)) {
                     $nouvelle_fiche_id = mysqli_insert_id($db);
                     bioscope_synchroniser_tags_fiche($db, $nouvelle_fiche_id, is_array($tag_ids) ? $tag_ids : []);
-                    $succes = 'Fiche créée avec ses tags.';
+                    $succes = 'Fiche créée avec succès.';
                 } else {
+                    bioscope_supprimer_fichier_image($image_path);
                     $erreurs[] = 'Erreur lors de la création de la fiche.';
                 }
                 mysqli_stmt_close($stmt);
             }
+        } else {
+            bioscope_supprimer_fichier_image($image_path);
         }
     }
 
@@ -164,14 +174,47 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $taille = trim($_POST['taille'] ?? '');
         $comparaison = trim($_POST['comparaison'] ?? '');
         $anecdote = trim($_POST['anecdote'] ?? '');
+        $supprimer_img = !empty($_POST['supprimer_image']);
         $tag_ids = $_POST['tags'] ?? [];
+
+        $ancienne_image = null;
+        $stmt_old = mysqli_prepare($db, 'SELECT image_path FROM fiches WHERE id = ? LIMIT 1');
+        if ($stmt_old) {
+            mysqli_stmt_bind_param($stmt_old, 'i', $id);
+            mysqli_stmt_execute($stmt_old);
+            $res_old = mysqli_stmt_get_result($stmt_old);
+            if ($res_old && ($row_old = mysqli_fetch_assoc($res_old))) {
+                $ancienne_image = $row_old['image_path'];
+            }
+            if ($res_old) {
+                mysqli_free_result($res_old);
+            }
+            mysqli_stmt_close($stmt_old);
+        }
+
+        $erreur_img = '';
+        $nouvelle_image = !empty($_FILES['image']) ? bioscope_uploader_image_fiche($_FILES['image'], $erreur_img) : null;
+        if ($erreur_img !== '') {
+            $erreurs[] = $erreur_img;
+        }
 
         if ($id <= 0 || $categorie_id <= 0 || $echelle === '' || $titre === '' || $taille === '' || $comparaison === '' || $anecdote === '') {
             $erreurs[] = 'Tous les champs sont requis pour modifier la fiche.';
-        } else {
-            $stmt = mysqli_prepare($db, 'UPDATE fiches SET categorie_id = ?, echelle = ?, titre = ?, taille = ?, comparaison = ?, anecdote = ? WHERE id = ?');
+        }
+
+        if (empty($erreurs)) {
+            $image_finale = $ancienne_image;
+            if ($nouvelle_image !== null) {
+                bioscope_supprimer_fichier_image($ancienne_image);
+                $image_finale = $nouvelle_image;
+            } elseif ($supprimer_img) {
+                bioscope_supprimer_fichier_image($ancienne_image);
+                $image_finale = null;
+            }
+
+            $stmt = mysqli_prepare($db, 'UPDATE fiches SET categorie_id = ?, echelle = ?, titre = ?, taille = ?, comparaison = ?, anecdote = ?, image_path = ? WHERE id = ?');
             if ($stmt) {
-                mysqli_stmt_bind_param($stmt, 'isssssi', $categorie_id, $echelle, $titre, $taille, $comparaison, $anecdote, $id);
+                mysqli_stmt_bind_param($stmt, 'issssssi', $categorie_id, $echelle, $titre, $taille, $comparaison, $anecdote, $image_finale, $id);
                 if (mysqli_stmt_execute($stmt)) {
                     bioscope_synchroniser_tags_fiche($db, $id, is_array($tag_ids) ? $tag_ids : []);
                     $succes = 'Fiche mise à jour.';
@@ -180,19 +223,99 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 mysqli_stmt_close($stmt);
             }
+        } else {
+            bioscope_supprimer_fichier_image($nouvelle_image);
         }
     }
 
     if ($action === 'fiche_supprimer') {
         $id = (int) ($_POST['id'] ?? 0);
         if ($id > 0) {
+            $img_a_suppr = null;
+            $stmt_img = mysqli_prepare($db, 'SELECT image_path FROM fiches WHERE id = ? LIMIT 1');
+            if ($stmt_img) {
+                mysqli_stmt_bind_param($stmt_img, 'i', $id);
+                mysqli_stmt_execute($stmt_img);
+                $res_img = mysqli_stmt_get_result($stmt_img);
+                if ($res_img && ($r_img = mysqli_fetch_assoc($res_img))) {
+                    $img_a_suppr = $r_img['image_path'];
+                }
+                if ($res_img) {
+                    mysqli_free_result($res_img);
+                }
+                mysqli_stmt_close($stmt_img);
+            }
+
             $stmt = mysqli_prepare($db, 'DELETE FROM fiches WHERE id = ?');
             if ($stmt) {
                 mysqli_stmt_bind_param($stmt, 'i', $id);
                 if (mysqli_stmt_execute($stmt)) {
+                    bioscope_supprimer_fichier_image($img_a_suppr);
                     $succes = 'Fiche supprimée.';
                 } else {
                     $erreurs[] = 'Impossible de supprimer cette fiche.';
+                }
+                mysqli_stmt_close($stmt);
+            }
+        }
+    }
+
+    /* --- CRUD QUESTIONS DU QUIZ --- */
+    if ($action === 'quiz_ajouter') {
+        $question = trim($_POST['question'] ?? '');
+        $choix_a = trim($_POST['choix_a'] ?? '');
+        $choix_b = trim($_POST['choix_b'] ?? '');
+        $choix_c = trim($_POST['choix_c'] ?? '');
+        $bonne_reponse = $_POST['bonne_reponse'] ?? 'a';
+
+        if ($question === '' || $choix_a === '' || $choix_b === '' || $choix_c === '' || !in_array($bonne_reponse, ['a', 'b', 'c'], true)) {
+            $erreurs[] = 'Veuillez remplir la question, les 3 choix et sélectionner la bonne réponse.';
+        } else {
+            $stmt = mysqli_prepare($db, 'INSERT INTO quiz_questions (question, choix_a, choix_b, choix_c, bonne_reponse) VALUES (?, ?, ?, ?, ?)');
+            if ($stmt) {
+                mysqli_stmt_bind_param($stmt, 'sssss', $question, $choix_a, $choix_b, $choix_c, $bonne_reponse);
+                if (mysqli_stmt_execute($stmt)) {
+                    $succes = 'Question ajoutée au quiz.';
+                } else {
+                    $erreurs[] = 'Erreur lors de l\'ajout de la question.';
+                }
+                mysqli_stmt_close($stmt);
+            }
+        }
+    }
+
+    if ($action === 'quiz_modifier') {
+        $id = (int) ($_POST['id'] ?? 0);
+        $question = trim($_POST['question'] ?? '');
+        $choix_a = trim($_POST['choix_a'] ?? '');
+        $choix_b = trim($_POST['choix_b'] ?? '');
+        $choix_c = trim($_POST['choix_c'] ?? '');
+        $bonne_reponse = $_POST['bonne_reponse'] ?? 'a';
+
+        if ($id <= 0 || $question === '' || $choix_a === '' || $choix_b === '' || $choix_c === '' || !in_array($bonne_reponse, ['a', 'b', 'c'], true)) {
+            $erreurs[] = 'Données invalides pour modifier la question du quiz.';
+        } else {
+            $stmt = mysqli_prepare($db, 'UPDATE quiz_questions SET question = ?, choix_a = ?, choix_b = ?, choix_c = ?, bonne_reponse = ? WHERE id = ?');
+            if ($stmt) {
+                mysqli_stmt_bind_param($stmt, 'sssssi', $question, $choix_a, $choix_b, $choix_c, $bonne_reponse, $id);
+                if (mysqli_stmt_execute($stmt)) {
+                    $succes = 'Question du quiz mise à jour.';
+                } else {
+                    $erreurs[] = 'Erreur lors de la mise à jour de la question.';
+                }
+                mysqli_stmt_close($stmt);
+            }
+        }
+    }
+
+    if ($action === 'quiz_supprimer') {
+        $id = (int) ($_POST['id'] ?? 0);
+        if ($id > 0) {
+            $stmt = mysqli_prepare($db, 'DELETE FROM quiz_questions WHERE id = ?');
+            if ($stmt) {
+                mysqli_stmt_bind_param($stmt, 'i', $id);
+                if (mysqli_stmt_execute($stmt)) {
+                    $succes = 'Question supprimée du quiz.';
                 }
                 mysqli_stmt_close($stmt);
             }
@@ -203,6 +326,7 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
 $categories = $db ? bioscope_get_categories($db) : [];
 $tags = $db ? bioscope_get_tags($db) : [];
 $fiches = $db ? bioscope_get_fiches($db) : [];
+$quiz_questions = $db ? bioscope_get_quiz_questions($db) : [];
 
 $fiche_edition = null;
 if ($db && isset($_GET['edit_fiche'])) {
@@ -210,6 +334,17 @@ if ($db && isset($_GET['edit_fiche'])) {
     foreach ($fiches as $f) {
         if ((int) $f['id'] === $edit_id) {
             $fiche_edition = $f;
+            break;
+        }
+    }
+}
+
+$question_edition = null;
+if ($db && isset($_GET['edit_quiz'])) {
+    $edit_qid = (int) $_GET['edit_quiz'];
+    foreach ($quiz_questions as $qq) {
+        if ((int) $qq['id'] === $edit_qid) {
+            $question_edition = $qq;
             break;
         }
     }
@@ -230,7 +365,10 @@ if ($db) {
 <body>
     <header class="topbar">
         <div class="container nav-flex">
-            <a href="index.php" class="logo">BioScope</a>
+            <a href="index.php" class="logo">
+                <img src="assets/logo.png" alt="Logo BioScope" class="logo-img">
+                <span>BioScope</span>
+            </a>
             <nav>
                 <a href="index.php">Explorer</a>
                 <a href="compte.php">Compte (<?= e($_SESSION['pseudo']) ?>)</a>
@@ -320,7 +458,7 @@ if ($db) {
             </div>
         </section>
 
-        <!-- 3. CRUD FICHES -->
+        <!-- 3. CRUD FICHES + IMAGE -->
         <section class="card">
             <h2><?= $fiche_edition ? 'Modifier la fiche #' . (int) $fiche_edition['id'] : 'Ajouter une Fiche du Vivant' ?></h2>
             <?php
@@ -331,7 +469,7 @@ if ($db) {
                 }
             }
             ?>
-            <form method="post" action="admin.php" class="form-stack">
+            <form method="post" action="admin.php" enctype="multipart/form-data" class="form-stack">
                 <input type="hidden" name="action" value="<?= $fiche_edition ? 'fiche_modifier' : 'fiche_ajouter' ?>">
                 <?php if ($fiche_edition): ?>
                     <input type="hidden" name="id" value="<?= (int) $fiche_edition['id'] ?>">
@@ -367,6 +505,20 @@ if ($db) {
                     <textarea name="anecdote" rows="3" required><?= e($fiche_edition['anecdote'] ?? '') ?></textarea>
                 </label>
 
+                <label>Image illustrative (JPG, PNG, WEBP, GIF — max 3 Mo)
+                    <input type="file" name="image" accept="image/jpeg,image/png,image/webp,image/gif">
+                </label>
+
+                <?php if ($fiche_edition && !empty($fiche_edition['image_path'])): ?>
+                    <div class="current-img-box">
+                        <img src="<?= e($fiche_edition['image_path']) ?>" alt="<?= e($fiche_edition['titre']) ?>" class="admin-thumb">
+                        <label class="checkbox-item">
+                            <input type="checkbox" name="supprimer_image" value="1">
+                            Supprimer l'image actuelle
+                        </label>
+                    </div>
+                <?php endif; ?>
+
                 <fieldset>
                     <legend>Tags associés (Many-to-Many)</legend>
                     <div class="checkbox-grid">
@@ -394,10 +546,10 @@ if ($db) {
                 <thead>
                     <tr>
                         <th>ID</th>
+                        <th>Aperçu</th>
                         <th>Titre</th>
                         <th>Catégorie</th>
                         <th>Échelle</th>
-                        <th>Taille</th>
                         <th>Tags</th>
                         <th>Actions</th>
                     </tr>
@@ -406,10 +558,16 @@ if ($db) {
                     <?php foreach ($fiches as $f): ?>
                         <tr>
                             <td><?= (int) $f['id'] ?></td>
+                            <td>
+                                <?php if (!empty($f['image_path'])): ?>
+                                    <img src="<?= e($f['image_path']) ?>" alt="<?= e($f['titre']) ?>" class="admin-thumb">
+                                <?php else: ?>
+                                    <span class="muted-text">Aucune</span>
+                                <?php endif; ?>
+                            </td>
                             <td><?= e($f['titre']) ?></td>
                             <td><?= e($f['categorie_nom']) ?></td>
                             <td><?= e($f['echelle']) ?></td>
-                            <td><?= e($f['taille']) ?></td>
                             <td>
                                 <?php foreach ($f['tags'] as $tg): ?>
                                     <span class="tag-badge"><?= e($tg['nom']) ?></span>
@@ -420,6 +578,77 @@ if ($db) {
                                 <form method="post" action="admin.php" onsubmit="return confirm('Supprimer cette fiche ?');" style="display:inline;">
                                     <input type="hidden" name="action" value="fiche_supprimer">
                                     <input type="hidden" name="id" value="<?= (int) $f['id'] ?>">
+                                    <button type="submit" class="btn btn-danger">Supprimer</button>
+                                </form>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </section>
+
+        <!-- 4. GESTION DES QUESTIONS DU QUIZ -->
+        <section class="card">
+            <h2><?= $question_edition ? 'Modifier la question #' . (int) $question_edition['id'] : 'Ajouter une Question au Mini-Quiz' ?></h2>
+            <form method="post" action="admin.php" class="form-stack">
+                <input type="hidden" name="action" value="<?= $question_edition ? 'quiz_modifier' : 'quiz_ajouter' ?>">
+                <?php if ($question_edition): ?>
+                    <input type="hidden" name="id" value="<?= (int) $question_edition['id'] ?>">
+                <?php endif; ?>
+
+                <label>Question
+                    <input type="text" name="question" value="<?= e($question_edition['question'] ?? '') ?>" required>
+                </label>
+
+                <label>Choix A
+                    <input type="text" name="choix_a" value="<?= e($question_edition['choix_a'] ?? '') ?>" required>
+                </label>
+
+                <label>Choix B
+                    <input type="text" name="choix_b" value="<?= e($question_edition['choix_b'] ?? '') ?>" required>
+                </label>
+
+                <label>Choix C
+                    <input type="text" name="choix_c" value="<?= e($question_edition['choix_c'] ?? '') ?>" required>
+                </label>
+
+                <label>Bonne réponse
+                    <?php $rep_actuelle = $question_edition['bonne_reponse'] ?? 'a'; ?>
+                    <select name="bonne_reponse" required>
+                        <option value="a" <?= $rep_actuelle === 'a' ? 'selected' : '' ?>>Choix A</option>
+                        <option value="b" <?= $rep_actuelle === 'b' ? 'selected' : '' ?>>Choix B</option>
+                        <option value="c" <?= $rep_actuelle === 'c' ? 'selected' : '' ?>>Choix C</option>
+                    </select>
+                </label>
+
+                <div class="actions-row">
+                    <button type="submit" class="btn btn-primary"><?= $question_edition ? 'Enregistrer la question' : 'Ajouter la question' ?></button>
+                    <?php if ($question_edition): ?>
+                        <a href="admin.php" class="btn btn-secondary">Annuler</a>
+                    <?php endif; ?>
+                </div>
+            </form>
+
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Question</th>
+                        <th>Réponse</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($quiz_questions as $qq): ?>
+                        <tr>
+                            <td><?= (int) $qq['id'] ?></td>
+                            <td><?= e($qq['question']) ?></td>
+                            <td><strong><?= strtoupper(e($qq['bonne_reponse'])) ?></strong></td>
+                            <td class="actions-cell">
+                                <a href="admin.php?edit_quiz=<?= (int) $qq['id'] ?>" class="btn btn-secondary">Modifier</a>
+                                <form method="post" action="admin.php" onsubmit="return confirm('Supprimer cette question ?');" style="display:inline;">
+                                    <input type="hidden" name="action" value="quiz_supprimer">
+                                    <input type="hidden" name="id" value="<?= (int) $qq['id'] ?>">
                                     <button type="submit" class="btn btn-danger">Supprimer</button>
                                 </form>
                             </td>
