@@ -10,8 +10,15 @@ if (!$db) {
     $erreurs[] = 'Service temporairement indisponible. Vérifiez que la base est installée via install.php.';
 }
 
-// Déconnexion
+if (isset($_GET['connexion_requise'])) {
+    $erreurs[] = 'Connectez-vous ou inscrivez-vous pour accéder à vos fiches à réviser.';
+}
+
 if (isset($_GET['action']) && $_GET['action'] === 'deconnexion') {
+    if ($db && !empty($_SESSION['user_id'])) {
+        bioscope_enregistrer_activite($db, (int) $_SESSION['user_id'], (string) ($_SESSION['pseudo'] ?? 'Utilisateur'), 'Déconnexion');
+        mysqli_close($db);
+    }
     $_SESSION = [];
     session_destroy();
     header('Location: index.php');
@@ -21,7 +28,6 @@ if (isset($_GET['action']) && $_GET['action'] === 'deconnexion') {
 if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
 
-    // 1. Inscription + e-mail SMTP
     if ($action === 'inscription') {
         $pseudo = trim($_POST['pseudo'] ?? '');
         $email = trim($_POST['email'] ?? '');
@@ -57,11 +63,13 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($stmt_ins) {
                 mysqli_stmt_bind_param($stmt_ins, 'ssss', $pseudo, $email, $hash, $role);
                 if (mysqli_stmt_execute($stmt_ins)) {
-                    $user_id = mysqli_insert_id($db);
+                    $user_id = (int) mysqli_insert_id($db);
                     $_SESSION['user_id'] = $user_id;
                     $_SESSION['pseudo'] = $pseudo;
                     $_SESSION['email'] = $email;
                     $_SESSION['role'] = $role;
+
+                    bioscope_enregistrer_activite($db, $user_id, $pseudo, 'Inscription et création du compte');
 
                     $corps_mail = "Bonjour {$pseudo},\n\nBienvenue sur BioScope !\nVotre compte a bien été créé.\n\nÀ bientôt sur les échelles du vivant.";
                     $mail_ok = bioscope_envoyer_mail_smtp($email, 'Bienvenue sur BioScope', $corps_mail);
@@ -77,7 +85,6 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    // 2. Connexion
     if ($action === 'connexion') {
         $email = trim($_POST['email'] ?? '');
         $mdp = $_POST['mot_de_passe'] ?? '';
@@ -101,6 +108,9 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $_SESSION['pseudo'] = $user['pseudo'];
                     $_SESSION['email'] = $user['email'];
                     $_SESSION['role'] = $user['role'];
+
+                    bioscope_enregistrer_activite($db, (int) $user['id'], (string) $user['pseudo'], 'Connexion réussie');
+                    mysqli_close($db);
                     header('Location: index.php');
                     exit;
                 } else {
@@ -110,14 +120,15 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    // 3. Suppression du compte utilisateur
     if ($action === 'supprimer_compte' && !empty($_SESSION['user_id'])) {
         $id_suppr = (int) $_SESSION['user_id'];
+        $pseudo_suppr = (string) ($_SESSION['pseudo'] ?? 'Utilisateur');
         $stmt_del = mysqli_prepare($db, 'DELETE FROM utilisateurs WHERE id = ?');
         if ($stmt_del) {
             mysqli_stmt_bind_param($stmt_del, 'i', $id_suppr);
             if (mysqli_stmt_execute($stmt_del)) {
                 mysqli_stmt_close($stmt_del);
+                bioscope_enregistrer_activite($db, null, $pseudo_suppr, 'Suppression de son propre compte');
                 mysqli_close($db);
                 $_SESSION = [];
                 session_destroy();
@@ -129,6 +140,9 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $erreurs[] = 'Erreur lors de la suppression du compte.';
     }
 }
+
+$utilisateur_id = !empty($_SESSION['user_id']) ? (int) $_SESSION['user_id'] : 0;
+$revisions_compte = ($db && $utilisateur_id > 0) ? bioscope_get_revisions_utilisateur($db, $utilisateur_id) : [];
 
 if ($db) {
     mysqli_close($db);
@@ -150,8 +164,13 @@ if ($db) {
                 <span>BioScope</span>
             </a>
             <nav>
-                <a href="index.php">Explorer</a>
-                <a href="compte.php" class="active">Compte</a>
+                <a href="index.php">Accueil</a>
+                <a href="explorer.php">Explorer</a>
+                <?php if ($utilisateur_id > 0): ?>
+                    <a href="reviser.php">Fiches à réviser (<?= count($revisions_compte) ?>)</a>
+                <?php endif; ?>
+                <a href="quiz.php">Mini-Quiz</a>
+                <a href="compte.php" class="active"><?= $utilisateur_id > 0 ? 'Mon compte (' . e($_SESSION['pseudo']) . ')' : 'Connexion / Inscription' ?></a>
                 <?php if (($_SESSION['role'] ?? '') === 'admin'): ?>
                     <a href="admin.php">Administration</a>
                 <?php endif; ?>
@@ -176,12 +195,13 @@ if ($db) {
             </div>
         <?php endif; ?>
 
-        <?php if (!empty($_SESSION['user_id'])): ?>
+        <?php if ($utilisateur_id > 0): ?>
             <section class="card">
                 <h2>Profil connecté</h2>
                 <p><strong>Pseudo :</strong> <?= e($_SESSION['pseudo']) ?></p>
                 <p><strong>E-mail :</strong> <?= e($_SESSION['email']) ?></p>
                 <p><strong>Rôle :</strong> <?= e($_SESSION['role']) ?></p>
+                <p><strong>Fiches à réviser enregistrées :</strong> <?= count($revisions_compte) ?> — <a href="reviser.php">Ouvrir ma liste</a></p>
 
                 <div class="actions-row">
                     <a href="compte.php?action=deconnexion" class="btn btn-secondary">Se déconnecter</a>

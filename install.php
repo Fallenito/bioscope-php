@@ -75,6 +75,58 @@ if (!$has_error) {
                 choix_b VARCHAR(255) NOT NULL,
                 choix_c VARCHAR(255) NOT NULL,
                 bonne_reponse ENUM('a', 'b', 'c') NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS quiz_reponses_utilisateur (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                utilisateur_id INT UNSIGNED NOT NULL,
+                question_id INT UNSIGNED NOT NULL,
+                reponse_choisie ENUM('a', 'b', 'c') NOT NULL,
+                est_correcte TINYINT(1) NOT NULL DEFAULT 0,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uq_user_question (utilisateur_id, question_id),
+                CONSTRAINT fk_qr_user
+                    FOREIGN KEY (utilisateur_id) REFERENCES utilisateurs(id)
+                    ON DELETE CASCADE ON UPDATE CASCADE,
+                CONSTRAINT fk_qr_question
+                    FOREIGN KEY (question_id) REFERENCES quiz_questions(id)
+                    ON DELETE CASCADE ON UPDATE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS revisions_utilisateur (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                utilisateur_id INT UNSIGNED NOT NULL,
+                fiche_id INT UNSIGNED NOT NULL,
+                statut VARCHAR(30) NOT NULL DEFAULT 'À revoir',
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                UNIQUE KEY uq_user_fiche (utilisateur_id, fiche_id),
+                CONSTRAINT fk_rev_user
+                    FOREIGN KEY (utilisateur_id) REFERENCES utilisateurs(id)
+                    ON DELETE CASCADE ON UPDATE CASCADE,
+                CONSTRAINT fk_rev_fiche
+                    FOREIGN KEY (fiche_id) REFERENCES fiches(id)
+                    ON DELETE CASCADE ON UPDATE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS accueil_contenu (
+                id TINYINT UNSIGNED PRIMARY KEY,
+                kicker VARCHAR(150) NOT NULL,
+                titre_hero VARCHAR(255) NOT NULL,
+                texte_hero TEXT NOT NULL,
+                titre_etapes VARCHAR(255) NOT NULL,
+                intro_etapes TEXT NOT NULL,
+                titre_domaines VARCHAR(255) NOT NULL,
+                intro_domaines TEXT NOT NULL,
+                titre_cta VARCHAR(255) NOT NULL,
+                texte_cta TEXT NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+            "CREATE TABLE IF NOT EXISTS activites_log (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                user_id INT UNSIGNED DEFAULT NULL,
+                pseudo VARCHAR(80) NOT NULL,
+                action_texte VARCHAR(255) NOT NULL,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         ];
 
@@ -201,6 +253,47 @@ if (!$has_error) {
                     }
                     mysqli_stmt_close($stmt_q);
                     $messages[] = 'Questions initiales du mini-quiz insérées.';
+                }
+            }
+
+            // Contenu initial de la page d'accueil si accueil_contenu est vide
+            $res_acc = mysqli_query($db, 'SELECT COUNT(*) AS total FROM accueil_contenu');
+            $row_acc = $res_acc ? mysqli_fetch_assoc($res_acc) : ['total' => 0];
+            if ($res_acc) {
+                mysqli_free_result($res_acc);
+            }
+
+            if ((int) $row_acc['total'] === 0) {
+                $stmt_acc = mysqli_prepare($db, 'INSERT INTO accueil_contenu (id, kicker, titre_hero, texte_hero, titre_etapes, intro_etapes, titre_domaines, intro_domaines, titre_cta, texte_cta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+                if ($stmt_acc) {
+                    $acc_id = 1;
+                    $acc_kicker = 'Plateforme éducative de biologie';
+                    $acc_titre_hero = 'Du micromètre au mètre : visualisez les ordres de grandeur du vivant';
+                    $acc_texte_hero = 'En biologie, il est souvent difficile d\'imaginer la taille réelle d\'une bactérie, d\'une cellule végétale ou d\'un organisme géant. BioScope vous aide à situer chaque structure biologique grâce à des repères visuels concrets, des comparaisons du quotidien et des outils de révision interactifs.';
+                    $acc_titre_etapes = 'Une approche simple pour apprendre et retenir';
+                    $acc_intro_etapes = 'BioScope est conçu comme un compagnon de révision progressif en trois étapes :';
+                    $acc_titre_domaines = 'Parcourir par domaine d\'échelle';
+                    $acc_intro_domaines = 'Choisissez un niveau d\'observation pour accéder directement aux fiches correspondantes :';
+                    $acc_titre_cta = 'Envie de rejoindre la communauté BioScope ?';
+                    $acc_texte_cta = 'Créez votre espace personnel en quelques secondes pour enregistrer votre profil et recevoir votre confirmation par e-mail.';
+
+                    mysqli_stmt_bind_param(
+                        $stmt_acc,
+                        'isssssssss',
+                        $acc_id,
+                        $acc_kicker,
+                        $acc_titre_hero,
+                        $acc_texte_hero,
+                        $acc_titre_etapes,
+                        $acc_intro_etapes,
+                        $acc_titre_domaines,
+                        $acc_intro_domaines,
+                        $acc_titre_cta,
+                        $acc_texte_cta
+                    );
+                    mysqli_stmt_execute($stmt_acc);
+                    mysqli_stmt_close($stmt_acc);
+                    $messages[] = 'Contenu initial de la page d\'accueil inséré.';
                 }
             }
 

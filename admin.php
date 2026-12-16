@@ -40,6 +40,87 @@ function bioscope_synchroniser_tags_fiche(mysqli $db, int $fiche_id, array $tag_
 if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
 
+    /* --- MODIFIER CONTENU DE L'ACCUEIL --- */
+    if ($action === 'accueil_modifier') {
+        $kicker = trim($_POST['kicker'] ?? '');
+        $titre_hero = trim($_POST['titre_hero'] ?? '');
+        $texte_hero = trim($_POST['texte_hero'] ?? '');
+        $titre_etapes = trim($_POST['titre_etapes'] ?? '');
+        $intro_etapes = trim($_POST['intro_etapes'] ?? '');
+        $titre_domaines = trim($_POST['titre_domaines'] ?? '');
+        $intro_domaines = trim($_POST['intro_domaines'] ?? '');
+        $titre_cta = trim($_POST['titre_cta'] ?? '');
+        $texte_cta = trim($_POST['texte_cta'] ?? '');
+
+        if (
+            $kicker === '' || $titre_hero === '' || $texte_hero === '' ||
+            $titre_etapes === '' || $intro_etapes === '' || $titre_domaines === '' ||
+            $intro_domaines === '' || $titre_cta === '' || $texte_cta === ''
+        ) {
+            $erreurs[] = 'Tous les champs du contenu de l\'accueil sont obligatoires.';
+        } else {
+            mysqli_query(
+                $db,
+                "CREATE TABLE IF NOT EXISTS accueil_contenu (
+                    id TINYINT UNSIGNED PRIMARY KEY,
+                    kicker VARCHAR(150) NOT NULL,
+                    titre_hero VARCHAR(255) NOT NULL,
+                    texte_hero TEXT NOT NULL,
+                    titre_etapes VARCHAR(255) NOT NULL,
+                    intro_etapes TEXT NOT NULL,
+                    titre_domaines VARCHAR(255) NOT NULL,
+                    intro_domaines TEXT NOT NULL,
+                    titre_cta VARCHAR(255) NOT NULL,
+                    texte_cta TEXT NOT NULL
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
+
+            $sql_acc = 'INSERT INTO accueil_contenu (id, kicker, titre_hero, texte_hero, titre_etapes, intro_etapes, titre_domaines, intro_domaines, titre_cta, texte_cta)
+                        VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON DUPLICATE KEY UPDATE
+                            kicker = VALUES(kicker),
+                            titre_hero = VALUES(titre_hero),
+                            texte_hero = VALUES(texte_hero),
+                            titre_etapes = VALUES(titre_etapes),
+                            intro_etapes = VALUES(intro_etapes),
+                            titre_domaines = VALUES(titre_domaines),
+                            intro_domaines = VALUES(intro_domaines),
+                            titre_cta = VALUES(titre_cta),
+                            texte_cta = VALUES(texte_cta)';
+
+            $stmt_acc = mysqli_prepare($db, $sql_acc);
+            if ($stmt_acc) {
+                mysqli_stmt_bind_param(
+                    $stmt_acc,
+                    'sssssssss',
+                    $kicker,
+                    $titre_hero,
+                    $texte_hero,
+                    $titre_etapes,
+                    $intro_etapes,
+                    $titre_domaines,
+                    $intro_domaines,
+                    $titre_cta,
+                    $texte_cta
+                );
+                if (mysqli_stmt_execute($stmt_acc)) {
+                    $succes = 'Le contenu de la page d\'accueil a été mis à jour.';
+                    bioscope_enregistrer_activite(
+                        $db,
+                        (int) ($_SESSION['user_id'] ?? 0),
+                        (string) ($_SESSION['pseudo'] ?? 'Admin'),
+                        'Mise à jour du contenu éditorial de l\'accueil'
+                    );
+                } else {
+                    $erreurs[] = 'Erreur lors de la mise à jour du contenu de l\'accueil.';
+                }
+                mysqli_stmt_close($stmt_acc);
+            } else {
+                $erreurs[] = 'Erreur de préparation de la requête pour l\'accueil.';
+            }
+        }
+    }
+
     /* --- CRUD CATÉGORIES --- */
     if ($action === 'cat_ajouter') {
         $nom = trim($_POST['nom'] ?? '');
@@ -321,12 +402,116 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     }
+
+    /* --- ENVOYER UN RESET DE MOT DE PASSE PAR EMAIL --- */
+    if ($action === 'user_reset_mdp') {
+        $target_id = (int) ($_POST['user_id'] ?? 0);
+        if ($target_id <= 0) {
+            $erreurs[] = 'Utilisateur invalide pour la réinitialisation.';
+        } else {
+            $stmt_u = mysqli_prepare($db, 'SELECT id, pseudo, email, role FROM utilisateurs WHERE id = ? LIMIT 1');
+            $cible = null;
+            if ($stmt_u) {
+                mysqli_stmt_bind_param($stmt_u, 'i', $target_id);
+                mysqli_stmt_execute($stmt_u);
+                $res_u = mysqli_stmt_get_result($stmt_u);
+                if ($res_u) {
+                    $cible = mysqli_fetch_assoc($res_u);
+                    mysqli_free_result($res_u);
+                }
+                mysqli_stmt_close($stmt_u);
+            }
+
+            if (!$cible) {
+                $erreurs[] = 'Compte introuvable.';
+            } else {
+                $nouveau_mdp = bioscope_generer_mdp_temporaire(10);
+                $nouveau_hash = password_hash($nouveau_mdp, PASSWORD_DEFAULT);
+
+                $stmt_upd = mysqli_prepare($db, 'UPDATE utilisateurs SET mot_de_passe = ? WHERE id = ?');
+                if ($stmt_upd) {
+                    mysqli_stmt_bind_param($stmt_upd, 'si', $nouveau_hash, $target_id);
+                    if (mysqli_stmt_execute($stmt_upd)) {
+                        $sujet_reset = 'Réinitialisation de votre mot de passe — BioScope';
+                        $corps_reset = "Bonjour {$cible['pseudo']},\n\n"
+                            . "Un administrateur a demandé la réinitialisation de votre mot de passe sur BioScope.\n"
+                            . "Voici votre nouveau mot de passe temporaire : {$nouveau_mdp}\n\n"
+                            . "Connectez-vous puis pensez à le noter en lieu sûr.";
+
+                        $mail_envoye = bioscope_envoyer_mail_smtp($cible['email'], $sujet_reset, $corps_reset);
+                        bioscope_enregistrer_activite(
+                            $db,
+                            (int) ($_SESSION['user_id'] ?? 0),
+                            (string) ($_SESSION['pseudo'] ?? 'Admin'),
+                            'Reset mot de passe envoyé à ' . $cible['pseudo'] . ' (' . $cible['email'] . ')'
+                        );
+
+                        if ($mail_envoye) {
+                            $succes = 'Nouveau mot de passe généré et envoyé par e-mail à ' . $cible['email'] . '.';
+                        } else {
+                            $succes = 'Mot de passe mis à jour en base, mais l\'envoi SMTP local n\'a pas pu aboutir (vérifiez Mailpit / config SMTP).';
+                        }
+                    } else {
+                        $erreurs[] = 'Impossible de mettre à jour le mot de passe.';
+                    }
+                    mysqli_stmt_close($stmt_upd);
+                }
+            }
+        }
+    }
+
+    /* --- SUPPRIMER UN COMPTE UTILISATEUR DEPUIS L'ADMIN --- */
+    if ($action === 'user_supprimer') {
+        $target_id = (int) ($_POST['user_id'] ?? 0);
+        $admin_courant_id = (int) ($_SESSION['user_id'] ?? 0);
+
+        if ($target_id <= 0) {
+            $erreurs[] = 'Compte invalide.';
+        } elseif ($target_id === $admin_courant_id) {
+            $erreurs[] = 'Vous ne pouvez pas supprimer votre propre compte administrateur actif depuis cette liste.';
+        } else {
+            $stmt_info = mysqli_prepare($db, 'SELECT pseudo, email FROM utilisateurs WHERE id = ? LIMIT 1');
+            $info_u = null;
+            if ($stmt_info) {
+                mysqli_stmt_bind_param($stmt_info, 'i', $target_id);
+                mysqli_stmt_execute($stmt_info);
+                $res_info = mysqli_stmt_get_result($stmt_info);
+                if ($res_info) {
+                    $info_u = mysqli_fetch_assoc($res_info);
+                    mysqli_free_result($res_info);
+                }
+                mysqli_stmt_close($stmt_info);
+            }
+
+            $stmt_del_u = mysqli_prepare($db, 'DELETE FROM utilisateurs WHERE id = ?');
+            if ($stmt_del_u) {
+                mysqli_stmt_bind_param($stmt_del_u, 'i', $target_id);
+                if (mysqli_stmt_execute($stmt_del_u)) {
+                    $label_u = $info_u ? ($info_u['pseudo'] . ' / ' . $info_u['email']) : ('ID #' . $target_id);
+                    bioscope_enregistrer_activite(
+                        $db,
+                        $admin_courant_id,
+                        (string) ($_SESSION['pseudo'] ?? 'Admin'),
+                        'Suppression du compte ' . $label_u
+                    );
+                    $succes = 'Le compte utilisateur a bien été supprimé.';
+                } else {
+                    $erreurs[] = 'Erreur lors de la suppression du compte.';
+                }
+                mysqli_stmt_close($stmt_del_u);
+            }
+        }
+    }
 }
 
+$accueil_contenu = $db ? bioscope_get_accueil_contenu($db) : bioscope_get_accueil_contenu_defaut();
 $categories = $db ? bioscope_get_categories($db) : [];
 $tags = $db ? bioscope_get_tags($db) : [];
 $fiches = $db ? bioscope_get_fiches($db) : [];
 $quiz_questions = $db ? bioscope_get_quiz_questions($db) : [];
+$utilisateurs = $db ? bioscope_get_utilisateurs($db) : [];
+$activites_log = $db ? bioscope_get_dernieres_activites($db, 15) : [];
+$revision_cookie = bioscope_lire_cookie_revision();
 
 $fiche_edition = null;
 if ($db && isset($_GET['edit_fiche'])) {
@@ -370,8 +555,11 @@ if ($db) {
                 <span>BioScope</span>
             </a>
             <nav>
-                <a href="index.php">Explorer</a>
-                <a href="compte.php">Compte (<?= e($_SESSION['pseudo']) ?>)</a>
+                <a href="index.php">Accueil</a>
+                <a href="explorer.php">Explorer</a>
+                <a href="reviser.php">Fiches à réviser (<?= count($revision_cookie) ?>)</a>
+                <a href="quiz.php">Mini-Quiz</a>
+                <a href="compte.php">Mon compte (<?= e($_SESSION['pseudo']) ?>)</a>
                 <a href="admin.php" class="active">Administration</a>
             </nav>
         </div>
@@ -393,6 +581,56 @@ if ($db) {
                 </ul>
             </div>
         <?php endif; ?>
+
+        <!-- 0. CONTENU DE LA PAGE D'ACCUEIL -->
+        <section class="card">
+            <h2>Contenu de la page d'Accueil</h2>
+            <p class="section-intro">Modifiez ici les textes éditoriaux affichés sur <code>index.php</code>.</p>
+
+            <form method="post" action="admin.php" class="form-stack">
+                <input type="hidden" name="action" value="accueil_modifier">
+
+                <label>Badge / Sur-titre de la bannière
+                    <input type="text" name="kicker" value="<?= e($accueil_contenu['kicker']) ?>" required>
+                </label>
+
+                <label>Titre principal de l'accueil
+                    <input type="text" name="titre_hero" value="<?= e($accueil_contenu['titre_hero']) ?>" required>
+                </label>
+
+                <label>Texte d'introduction principal
+                    <textarea name="texte_hero" rows="3" required><?= e($accueil_contenu['texte_hero']) ?></textarea>
+                </label>
+
+                <label>Titre de la section « 3 étapes »
+                    <input type="text" name="titre_etapes" value="<?= e($accueil_contenu['titre_etapes']) ?>" required>
+                </label>
+
+                <label>Phrase d'introduction des étapes
+                    <input type="text" name="intro_etapes" value="<?= e($accueil_contenu['intro_etapes']) ?>" required>
+                </label>
+
+                <label>Titre de la section « Domaines d'échelle »
+                    <input type="text" name="titre_domaines" value="<?= e($accueil_contenu['titre_domaines']) ?>" required>
+                </label>
+
+                <label>Phrase d'introduction des domaines
+                    <input type="text" name="intro_domaines" value="<?= e($accueil_contenu['intro_domaines']) ?>" required>
+                </label>
+
+                <label>Titre de l'encart d'inscription / communauté
+                    <input type="text" name="titre_cta" value="<?= e($accueil_contenu['titre_cta']) ?>" required>
+                </label>
+
+                <label>Texte de l'encart d'inscription / communauté
+                    <textarea name="texte_cta" rows="2" required><?= e($accueil_contenu['texte_cta']) ?></textarea>
+                </label>
+
+                <div class="actions-row">
+                    <button type="submit" class="btn btn-primary">Enregistrer le contenu de l'accueil</button>
+                </div>
+            </form>
+        </section>
 
         <!-- 1. CRUD CATÉGORIES -->
         <section class="card">
@@ -656,6 +894,81 @@ if ($db) {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+        </section>
+
+        <!-- 5. GESTION DES COMPTES UTILISATEURS & ACTIVITÉS -->
+        <section class="card">
+            <h2>Comptes inscrits &amp; Sécurité</h2>
+            <p class="section-intro">Les mots de passe sont volontairement masqués. Vous pouvez envoyer une réinitialisation par e-mail ou supprimer un compte.</p>
+
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Pseudo</th>
+                        <th>E-mail</th>
+                        <th>Rôle</th>
+                        <th>Mot de passe</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($utilisateurs as $u): ?>
+                        <?php $uid = (int) $u['id']; ?>
+                        <tr>
+                            <td><?= $uid ?></td>
+                            <td>
+                                <?= e($u['pseudo']) ?>
+                                <?php if ($uid === (int) ($_SESSION['user_id'] ?? 0)): ?>
+                                    <span class="badge-cat">Vous (actif)</span>
+                                <?php endif; ?>
+                            </td>
+                            <td><?= e($u['email']) ?></td>
+                            <td><?= e($u['role']) ?></td>
+                            <td><span class="muted-text">••••••••••••</span></td>
+                            <td class="actions-cell">
+                                <form method="post" action="admin.php" style="display:inline;" onsubmit="return confirm('Envoyer un nouveau mot de passe par e-mail à <?= e($u['email']) ?> ?');">
+                                    <input type="hidden" name="action" value="user_reset_mdp">
+                                    <input type="hidden" name="user_id" value="<?= $uid ?>">
+                                    <button type="submit" class="btn btn-secondary">Reset MDP (Email)</button>
+                                </form>
+
+                                <?php if ($uid !== (int) ($_SESSION['user_id'] ?? 0)): ?>
+                                    <form method="post" action="admin.php" style="display:inline;" onsubmit="return confirm('Supprimer définitivement ce compte ?');">
+                                        <input type="hidden" name="action" value="user_supprimer">
+                                        <input type="hidden" name="user_id" value="<?= $uid ?>">
+                                        <button type="submit" class="btn btn-danger">Supprimer</button>
+                                    </form>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+
+            <h3>Journal récent des activités d'administration</h3>
+            <?php if (empty($activites_log)): ?>
+                <p class="muted-text">Aucune activité enregistrée pour le moment.</p>
+            <?php else: ?>
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Auteur</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($activites_log as $act): ?>
+                            <tr>
+                                <td><?= e($act['created_at']) ?></td>
+                                <td><?= e($act['pseudo']) ?></td>
+                                <td><?= e($act['action_texte']) ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            <?php endif; ?>
         </section>
     </main>
 </body>
