@@ -33,7 +33,7 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $email = trim($_POST['email'] ?? '');
         $mdp = $_POST['mot_de_passe'] ?? '';
 
-        if ($pseudo === '' || strlen($pseudo) < 3) {
+        if (strlen($pseudo) < 3) {
             $erreurs[] = 'Le pseudo doit contenir au moins 3 caractères.';
         }
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -70,8 +70,7 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $_SESSION['role'] = $role;
 
                     bioscope_enregistrer_activite($db, $user_id, $pseudo, 'Inscription et création du compte');
-
-                    $corps_mail = "Bonjour {$pseudo},\n\nBienvenue sur BioScope !\nVotre compte a bien été créé.\n\nÀ bientôt sur les échelles du vivant.";
+                    $corps_mail = "Bonjour {$pseudo},\n\nBienvenue sur BioScope !\nVotre compte a bien été créé.";
                     $mail_ok = bioscope_envoyer_mail_smtp($email, 'Bienvenue sur BioScope', $corps_mail);
 
                     $succes = $mail_ok
@@ -83,9 +82,7 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 mysqli_stmt_close($stmt_ins);
             }
         }
-    }
-
-    if ($action === 'connexion') {
+    } elseif ($action === 'connexion') {
         $email = trim($_POST['email'] ?? '');
         $mdp = $_POST['mot_de_passe'] ?? '';
 
@@ -113,14 +110,11 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     mysqli_close($db);
                     header('Location: index.php');
                     exit;
-                } else {
-                    $erreurs[] = 'Identifiants incorrects.';
                 }
+                $erreurs[] = 'Identifiants incorrects.';
             }
         }
-    }
-
-    if ($action === 'supprimer_compte' && !empty($_SESSION['user_id'])) {
+    } elseif ($action === 'supprimer_compte' && !empty($_SESSION['user_id'])) {
         $id_suppr = (int) $_SESSION['user_id'];
         $pseudo_suppr = (string) ($_SESSION['pseudo'] ?? 'Utilisateur');
         $stmt_del = mysqli_prepare($db, 'DELETE FROM utilisateurs WHERE id = ?');
@@ -205,7 +199,6 @@ if ($db) {
 
                 <div class="actions-row">
                     <a href="compte.php?action=deconnexion" class="btn btn-secondary">Se déconnecter</a>
-
                     <form method="post" action="compte.php" onsubmit="return confirm('Voulez-vous vraiment supprimer définitivement votre compte ?');">
                         <input type="hidden" name="action" value="supprimer_compte">
                         <button type="submit" class="btn btn-danger">Supprimer mon compte</button>
@@ -218,12 +211,8 @@ if ($db) {
                     <h2>Connexion</h2>
                     <form method="post" action="compte.php" class="form-stack">
                         <input type="hidden" name="action" value="connexion">
-                        <label>E-mail
-                            <input type="email" name="email" required>
-                        </label>
-                        <label>Mot de passe
-                            <input type="password" name="mot_de_passe" required>
-                        </label>
+                        <label>E-mail <input type="email" name="email" required></label>
+                        <label>Mot de passe <input type="password" name="mot_de_passe" required></label>
                         <button type="submit" class="btn btn-primary">Se connecter</button>
                     </form>
                 </section>
@@ -232,15 +221,9 @@ if ($db) {
                     <h2>Inscription</h2>
                     <form method="post" action="compte.php" class="form-stack">
                         <input type="hidden" name="action" value="inscription">
-                        <label>Pseudo
-                            <input type="text" name="pseudo" minlength="3" required>
-                        </label>
-                        <label>E-mail
-                            <input type="email" name="email" required>
-                        </label>
-                        <label>Mot de passe (6 caractères min.)
-                            <input type="password" name="mot_de_passe" minlength="6" required>
-                        </label>
+                        <label>Pseudo <input type="text" name="pseudo" minlength="3" required></label>
+                        <label>E-mail <input type="email" name="email" required></label>
+                        <label>Mot de passe (6 caractères min.) <input type="password" name="mot_de_passe" minlength="6" required></label>
                         <button type="submit" class="btn btn-primary">Créer mon compte</button>
                     </form>
                 </section>

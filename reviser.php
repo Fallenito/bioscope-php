@@ -10,7 +10,6 @@ if ($utilisateur_id <= 0) {
 
 $db = bioscope_connect_db();
 $erreur_db = '';
-
 if (!$db) {
     $erreur_db = 'La base de données n\'est pas encore initialisée. Lancez d\'abord install.php.';
 }
@@ -19,11 +18,12 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['revision_actio
     $r_action = $_POST['revision_action'];
     $fiche_id = (int) ($_POST['fiche_id'] ?? 0);
 
-    if ($r_action === 'modifier' && $fiche_id > 0) {
-        $statut = $_POST['statut'] ?? 'À revoir';
-        bioscope_modifier_revision_compte($db, $utilisateur_id, $fiche_id, $statut);
-    } elseif ($r_action === 'supprimer' && $fiche_id > 0) {
-        bioscope_supprimer_revision_compte($db, $utilisateur_id, $fiche_id);
+    if ($fiche_id > 0) {
+        if ($r_action === 'modifier') {
+            bioscope_modifier_revision_compte($db, $utilisateur_id, $fiche_id, $_POST['statut'] ?? 'À revoir');
+        } elseif ($r_action === 'supprimer') {
+            bioscope_supprimer_revision_compte($db, $utilisateur_id, $fiche_id);
+        }
     }
 
     mysqli_close($db);
@@ -105,11 +105,7 @@ if ($db) {
                             <?php if (isset($fiches_par_id[$fid])): ?>
                                 <?php $f_rev = $fiches_par_id[$fid]; ?>
                                 <tr>
-                                    <td>
-                                        <a href="explorer.php#fiche-<?= (int) $fid ?>" class="fiche-link">
-                                            <?= e($f_rev['titre']) ?>
-                                        </a>
-                                    </td>
+                                    <td><a href="explorer.php#fiche-<?= (int) $fid ?>" class="fiche-link"><?= e($f_rev['titre']) ?></a></td>
                                     <td><?= e($f_rev['taille']) ?></td>
                                     <td><?= e($f_rev['echelle']) ?></td>
                                     <td>

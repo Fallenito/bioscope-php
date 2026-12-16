@@ -4,7 +4,6 @@ bioscope_demarrer_session();
 
 $db = bioscope_connect_db();
 $erreur_db = '';
-
 if (!$db) {
     $erreur_db = 'La base de données n\'est pas encore initialisée. Lancez d\'abord install.php.';
 }
@@ -23,12 +22,7 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['quiz_action'])
     $q_action = $_POST['quiz_action'];
     if ($q_action === 'valider') {
         bioscope_enregistrer_reponses_quiz_compte($db, $utilisateur_id, $quiz_questions, $_POST);
-        bioscope_enregistrer_activite(
-            $db,
-            $utilisateur_id,
-            (string) ($_SESSION['pseudo'] ?? 'Utilisateur'),
-            'Soumission du mini-quiz'
-        );
+        bioscope_enregistrer_activite($db, $utilisateur_id, (string) ($_SESSION['pseudo'] ?? 'Utilisateur'), 'Soumission du mini-quiz');
     } elseif ($q_action === 'reinitialiser') {
         bioscope_reinitialiser_quiz_compte($db, $utilisateur_id);
     }
@@ -46,29 +40,23 @@ $total = count($quiz_questions);
 $corrections = [];
 
 if ($utilisateur_id > 0 && $total > 0) {
+    $choix_map = ['a' => 'choix_a', 'b' => 'choix_b', 'c' => 'choix_c'];
     foreach ($quiz_questions as $index => $qq) {
         $qid = (int) $qq['id'];
-        $lettre_bonne = $qq['bonne_reponse'];
-        $texte_bonne = $qq['choix_a'];
-        if ($lettre_bonne === 'b') {
-            $texte_bonne = $qq['choix_b'];
-        } elseif ($lettre_bonne === 'c') {
-            $texte_bonne = $qq['choix_c'];
-        }
-
+        $lettre = $qq['bonne_reponse'];
+        $col = $choix_map[$lettre] ?? 'choix_a';
         $rep_user = $reponses_compte[$qid]['reponse'] ?? null;
         if ($rep_user !== null) {
             $a_soumis = true;
         }
-        $est_juste = ($rep_user === $lettre_bonne);
+        $est_juste = ($rep_user === $lettre);
         if ($est_juste) {
             $score++;
         }
-
         $corrections[] = [
             'numero' => $index + 1,
             'est_juste' => $est_juste,
-            'texte_bonne' => strtoupper($lettre_bonne) . ' — ' . $texte_bonne
+            'texte_bonne' => strtoupper($lettre) . ' — ' . $qq[$col]
         ];
     }
 }
@@ -137,7 +125,6 @@ if ($db) {
                 <?php else: ?>
                     <form method="post" action="quiz.php" class="form-stack">
                         <input type="hidden" name="quiz_action" value="valider">
-
                         <?php foreach ($quiz_questions as $index => $qq): ?>
                             <?php
                             $qid = (int) $qq['id'];
@@ -146,12 +133,11 @@ if ($db) {
                             ?>
                             <div class="quiz-question">
                                 <p><strong><?= ($index + 1) ?>. <?= e($qq['question']) ?></strong></p>
-                                <label><input type="radio" name="<?= e($champ) ?>" value="a" <?= $choix_actuel === 'a' ? 'checked' : '' ?>> <?= e($qq['choix_a']) ?></label>
-                                <label><input type="radio" name="<?= e($champ) ?>" value="b" <?= $choix_actuel === 'b' ? 'checked' : '' ?>> <?= e($qq['choix_b']) ?></label>
-                                <label><input type="radio" name="<?= e($champ) ?>" value="c" <?= $choix_actuel === 'c' ? 'checked' : '' ?>> <?= e($qq['choix_c']) ?></label>
+                                <?php foreach (['a' => 'choix_a', 'b' => 'choix_b', 'c' => 'choix_c'] as $lettre => $col): ?>
+                                    <label><input type="radio" name="<?= e($champ) ?>" value="<?= $lettre ?>" <?= $choix_actuel === $lettre ? 'checked' : '' ?>> <?= e($qq[$col]) ?></label>
+                                <?php endforeach; ?>
                             </div>
                         <?php endforeach; ?>
-
                         <div class="actions-row">
                             <button type="submit" class="btn btn-primary">Vérifier mon score</button>
                         </div>

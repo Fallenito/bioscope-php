@@ -12,70 +12,6 @@ function bioscope_demarrer_session(): void {
 }
 
 /* =========================
-   COOKIES : FICHES À RÉVISER
-   ========================= */
-
-function bioscope_lire_cookie_revision(): array {
-    if (empty($_COOKIE['bioscope_revision'])) {
-        return [];
-    }
-    $data = json_decode($_COOKIE['bioscope_revision'], true);
-    if (!is_array($data)) {
-        return [];
-    }
-    $propre = [];
-    foreach ($data as $fiche_id => $statut) {
-        $id = (int) $fiche_id;
-        if ($id > 0 && in_array($statut, ['À revoir', 'Ok'], true)) {
-            $propre[$id] = $statut;
-        }
-    }
-    return $propre;
-}
-
-function bioscope_sauver_cookie_revision(array $liste): void {
-    $expire = time() + (30 * 24 * 3600);
-    if (empty($liste)) {
-        setcookie('bioscope_revision', '', time() - 3600, '/');
-        unset($_COOKIE['bioscope_revision']);
-        return;
-    }
-    $json = json_encode($liste);
-    setcookie('bioscope_revision', $json, $expire, '/');
-    $_COOKIE['bioscope_revision'] = $json;
-}
-
-function bioscope_ajouter_revision(int $fiche_id): void {
-    if ($fiche_id <= 0) {
-        return;
-    }
-    $liste = bioscope_lire_cookie_revision();
-    if (!isset($liste[$fiche_id])) {
-        $liste[$fiche_id] = 'À revoir';
-    }
-    bioscope_sauver_cookie_revision($liste);
-}
-
-function bioscope_modifier_revision(int $fiche_id, string $statut): void {
-    if ($fiche_id <= 0 || !in_array($statut, ['À revoir', 'Ok'], true)) {
-        return;
-    }
-    $liste = bioscope_lire_cookie_revision();
-    if (isset($liste[$fiche_id])) {
-        $liste[$fiche_id] = $statut;
-        bioscope_sauver_cookie_revision($liste);
-    }
-}
-
-function bioscope_supprimer_revision(int $fiche_id): void {
-    $liste = bioscope_lire_cookie_revision();
-    if (isset($liste[$fiche_id])) {
-        unset($liste[$fiche_id]);
-        bioscope_sauver_cookie_revision($liste);
-    }
-}
-
-/* =========================
    IMAGES DE FICHES (ADMIN)
    ========================= */
 
@@ -99,75 +35,84 @@ function bioscope_uploader_image_fiche(array $fichier, string &$erreur): ?string
         finfo_close($finfo);
     }
 
-    $extensions_autorisees = [
+    $extensions = [
         'image/jpeg' => 'jpg',
         'image/png'  => 'png',
         'image/webp' => 'webp',
         'image/gif'  => 'gif'
     ];
-
-    if (!isset($extensions_autorisees[$mime])) {
-        $erreur = 'Format d\'image non autorisé (utilisez JPG, PNG, WEBP ou GIF).';
+    if (!isset($extensions[$mime])) {
+        $erreur = 'Format d\'image non autorisé (JPG, PNG, WEBP ou GIF).';
         return null;
     }
 
-    $dossier_uploads = __DIR__ . '/uploads';
-    if (!is_dir($dossier_uploads) && !@mkdir($dossier_uploads, 0755, true)) {
+    $dir = __DIR__ . '/uploads';
+    if (!is_dir($dir) && !@mkdir($dir, 0755, true)) {
         $erreur = 'Impossible de créer le dossier uploads.';
         return null;
     }
 
-    $nom_fichier = 'fiche_' . uniqid('', true) . '.' . $extensions_autorisees[$mime];
-    $chemin_complet = $dossier_uploads . '/' . $nom_fichier;
-
-    if (!move_uploaded_file($fichier['tmp_name'], $chemin_complet)) {
+    $nom = 'fiche_' . uniqid('', true) . '.' . $extensions[$mime];
+    if (!move_uploaded_file($fichier['tmp_name'], $dir . '/' . $nom)) {
         $erreur = 'Impossible d\'enregistrer l\'image sur le serveur.';
         return null;
     }
 
-    return 'uploads/' . $nom_fichier;
+    return 'uploads/' . $nom;
 }
 
 function bioscope_supprimer_fichier_image(?string $image_path): void {
     if (!$image_path) {
         return;
     }
-    $chemin_normalise = str_replace('\\', '/', $image_path);
-    if (strpos($chemin_normalise, 'uploads/') !== 0 || strpos($chemin_normalise, '..') !== false) {
+    $chemin = str_replace('\\', '/', $image_path);
+    if (strpos($chemin, 'uploads/') !== 0 || strpos($chemin, '..') !== false) {
         return;
     }
-    $full = __DIR__ . '/' . $chemin_normalise;
+    $full = __DIR__ . '/' . $chemin;
     if (is_file($full)) {
         @unlink($full);
     }
 }
 
+function bioscope_get_image_fiche(mysqli $db, int $fiche_id): ?string {
+    $img = null;
+    $stmt = mysqli_prepare($db, 'SELECT image_path FROM fiches WHERE id = ? LIMIT 1');
+    if ($stmt) {
+        mysqli_stmt_bind_param($stmt, 'i', $fiche_id);
+        mysqli_stmt_execute($stmt);
+        $res = mysqli_stmt_get_result($stmt);
+        if ($res && ($row = mysqli_fetch_assoc($res))) {
+            $img = $row['image_path'];
+            mysqli_free_result($res);
+        }
+        mysqli_stmt_close($stmt);
+    }
+    return $img;
+}
+
 /* =========================
-   REQUÊTES FICHES / CATÉGORIES / TAGS / QUIZ
+   FICHES / CATÉGORIES / TAGS / QUIZ
    ========================= */
 
-function bioscope_get_categories(mysqli $db): array {
-    $categories = [];
-    $res = mysqli_query($db, 'SELECT id, nom FROM categories ORDER BY nom ASC');
+function bioscope_fetch_all(mysqli $db, string $sql): array {
+    $lignes = [];
+    $res = mysqli_query($db, $sql);
     if ($res) {
         while ($row = mysqli_fetch_assoc($res)) {
-            $categories[] = $row;
+            $lignes[] = $row;
         }
         mysqli_free_result($res);
     }
-    return $categories;
+    return $lignes;
+}
+
+function bioscope_get_categories(mysqli $db): array {
+    return bioscope_fetch_all($db, 'SELECT id, nom FROM categories ORDER BY nom ASC');
 }
 
 function bioscope_get_tags(mysqli $db): array {
-    $tags = [];
-    $res = mysqli_query($db, 'SELECT id, nom FROM tags ORDER BY nom ASC');
-    if ($res) {
-        while ($row = mysqli_fetch_assoc($res)) {
-            $tags[] = $row;
-        }
-        mysqli_free_result($res);
-    }
-    return $tags;
+    return bioscope_fetch_all($db, 'SELECT id, nom FROM tags ORDER BY nom ASC');
 }
 
 function bioscope_get_tags_par_fiche(mysqli $db, int $fiche_id): array {
@@ -213,11 +158,7 @@ function bioscope_get_fiches(mysqli $db, int $categorie_id = 0, string $echelle 
         $motif = '%' . $recherche . '%';
         $sql .= ' AND (f.titre LIKE ? OR f.taille LIKE ? OR f.comparaison LIKE ? OR f.anecdote LIKE ? OR t.nom LIKE ?)';
         $types .= 'sssss';
-        $params[] = $motif;
-        $params[] = $motif;
-        $params[] = $motif;
-        $params[] = $motif;
-        $params[] = $motif;
+        $params = array_merge($params, [$motif, $motif, $motif, $motif, $motif]);
     }
     $sql .= ' ORDER BY f.id ASC';
 
@@ -241,19 +182,11 @@ function bioscope_get_fiches(mysqli $db, int $categorie_id = 0, string $echelle 
 }
 
 function bioscope_get_quiz_questions(mysqli $db): array {
-    $questions = [];
-    $res = mysqli_query($db, 'SELECT id, question, choix_a, choix_b, choix_c, bonne_reponse FROM quiz_questions ORDER BY id ASC');
-    if ($res) {
-        while ($row = mysqli_fetch_assoc($res)) {
-            $questions[] = $row;
-        }
-        mysqli_free_result($res);
-    }
-    return $questions;
+    return bioscope_fetch_all($db, 'SELECT id, question, choix_a, choix_b, choix_c, bonne_reponse FROM quiz_questions ORDER BY id ASC');
 }
 
 /* =========================
-   ENVOI D'E-MAIL VIA SMTP (PROCÉDURAL)
+   SMTP PROCÉDURAL
    ========================= */
 
 function bioscope_lire_reponse_smtp($socket): string {
@@ -276,8 +209,7 @@ function bioscope_envoyer_mail_smtp(string $destinataire, string $sujet, string 
     }
 
     stream_set_timeout($socket, 5);
-    $banniere = bioscope_lire_reponse_smtp($socket);
-    if (strpos($banniere, '220') !== 0) {
+    if (strpos(bioscope_lire_reponse_smtp($socket), '220') !== 0) {
         fclose($socket);
         return false;
     }
@@ -289,31 +221,31 @@ function bioscope_envoyer_mail_smtp(string $destinataire, string $sujet, string 
         "DATA\r\n" => '354'
     ];
 
-    foreach ($commandes as $cmd => $code_attendu) {
+    foreach ($commandes as $cmd => $code) {
         fwrite($socket, $cmd);
-        $rep = bioscope_lire_reponse_smtp($socket);
-        if (strpos($rep, $code_attendu) !== 0) {
+        if (strpos(bioscope_lire_reponse_smtp($socket), $code) !== 0) {
             fclose($socket);
             return false;
         }
     }
 
-    $sujet_encode = '=?UTF-8?B?' . base64_encode($sujet) . '?=';
     $headers = 'From: ' . SMTP_FROM_NAME . ' <' . SMTP_FROM . ">\r\n"
              . 'To: <' . $destinataire . ">\r\n"
-             . 'Subject: ' . $sujet_encode . "\r\n"
+             . 'Subject: =?UTF-8?B?' . base64_encode($sujet) . "?=\r\n"
              . "MIME-Version: 1.0\r\n"
              . "Content-Type: text/plain; charset=UTF-8\r\n\r\n";
 
-    $message = $headers . $corps . "\r\n.\r\n";
-    fwrite($socket, $message);
+    fwrite($socket, $headers . $corps . "\r\n.\r\n");
     $rep_data = bioscope_lire_reponse_smtp($socket);
-
     fwrite($socket, "QUIT\r\n");
     fclose($socket);
 
     return strpos($rep_data, '250') === 0;
 }
+
+/* =========================
+   ACCUEIL / COMPTES / LOGS
+   ========================= */
 
 function bioscope_get_accueil_contenu_defaut(): array {
     return [
@@ -331,7 +263,6 @@ function bioscope_get_accueil_contenu_defaut(): array {
 
 function bioscope_get_accueil_contenu(mysqli $db): array {
     $defaut = bioscope_get_accueil_contenu_defaut();
-
     $res = mysqli_query($db, 'SELECT kicker, titre_hero, texte_hero, titre_etapes, intro_etapes, titre_domaines, intro_domaines, titre_cta, texte_cta FROM accueil_contenu WHERE id = 1 LIMIT 1');
     if ($res) {
         $row = mysqli_fetch_assoc($res);
@@ -344,17 +275,6 @@ function bioscope_get_accueil_contenu(mysqli $db): array {
 }
 
 function bioscope_enregistrer_activite(mysqli $db, ?int $user_id, string $pseudo, string $action_texte): void {
-    mysqli_query(
-        $db,
-        "CREATE TABLE IF NOT EXISTS activites_log (
-            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-            user_id INT UNSIGNED DEFAULT NULL,
-            pseudo VARCHAR(80) NOT NULL,
-            action_texte VARCHAR(255) NOT NULL,
-            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-    );
-
     $stmt = mysqli_prepare($db, 'INSERT INTO activites_log (user_id, pseudo, action_texte) VALUES (?, ?, ?)');
     if ($stmt) {
         $uid = ($user_id !== null && $user_id > 0) ? $user_id : null;
@@ -365,28 +285,12 @@ function bioscope_enregistrer_activite(mysqli $db, ?int $user_id, string $pseudo
 }
 
 function bioscope_get_utilisateurs(mysqli $db): array {
-    $liste = [];
-    $res = mysqli_query($db, 'SELECT id, pseudo, email, role FROM utilisateurs ORDER BY id ASC');
-    if ($res) {
-        while ($row = mysqli_fetch_assoc($res)) {
-            $liste[] = $row;
-        }
-        mysqli_free_result($res);
-    }
-    return $liste;
+    return bioscope_fetch_all($db, 'SELECT id, pseudo, email, role FROM utilisateurs ORDER BY id ASC');
 }
 
-function bioscope_get_dernieres_activites(mysqli $db, int $limite = 20): array {
-    $logs = [];
+function bioscope_get_dernieres_activites(mysqli $db, int $limite = 15): array {
     $limite_safe = max(1, min(100, $limite));
-    $res = mysqli_query($db, 'SELECT id, user_id, pseudo, action_texte, created_at FROM activites_log ORDER BY id DESC LIMIT ' . $limite_safe);
-    if ($res) {
-        while ($row = mysqli_fetch_assoc($res)) {
-            $logs[] = $row;
-        }
-        mysqli_free_result($res);
-    }
-    return $logs;
+    return bioscope_fetch_all($db, 'SELECT id, user_id, pseudo, action_texte, created_at FROM activites_log ORDER BY id DESC LIMIT ' . $limite_safe);
 }
 
 function bioscope_generer_mdp_temporaire(int $longueur = 10): string {
@@ -399,33 +303,14 @@ function bioscope_generer_mdp_temporaire(int $longueur = 10): string {
     return $mdp;
 }
 
-function bioscope_assurer_table_quiz_utilisateur(mysqli $db): void {
-    mysqli_query(
-        $db,
-        "CREATE TABLE IF NOT EXISTS quiz_reponses_utilisateur (
-            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-            utilisateur_id INT UNSIGNED NOT NULL,
-            question_id INT UNSIGNED NOT NULL,
-            reponse_choisie ENUM('a', 'b', 'c') NOT NULL,
-            est_correcte TINYINT(1) NOT NULL DEFAULT 0,
-            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            UNIQUE KEY uq_user_question (utilisateur_id, question_id),
-            CONSTRAINT fk_qr_user
-                FOREIGN KEY (utilisateur_id) REFERENCES utilisateurs(id)
-                ON DELETE CASCADE ON UPDATE CASCADE,
-            CONSTRAINT fk_qr_question
-                FOREIGN KEY (question_id) REFERENCES quiz_questions(id)
-                ON DELETE CASCADE ON UPDATE CASCADE
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-    );
-}
+/* =========================
+   QUIZ & RÉVISIONS PAR COMPTE
+   ========================= */
 
 function bioscope_get_reponses_quiz_utilisateur(mysqli $db, int $utilisateur_id): array {
     if ($utilisateur_id <= 0) {
         return [];
     }
-    bioscope_assurer_table_quiz_utilisateur($db);
-
     $reponses = [];
     $stmt = mysqli_prepare($db, 'SELECT question_id, reponse_choisie, est_correcte FROM quiz_reponses_utilisateur WHERE utilisateur_id = ?');
     if ($stmt) {
@@ -450,14 +335,7 @@ function bioscope_enregistrer_reponses_quiz_compte(mysqli $db, int $utilisateur_
     if ($utilisateur_id <= 0) {
         return false;
     }
-    bioscope_assurer_table_quiz_utilisateur($db);
-
-    $stmt_del = mysqli_prepare($db, 'DELETE FROM quiz_reponses_utilisateur WHERE utilisateur_id = ?');
-    if ($stmt_del) {
-        mysqli_stmt_bind_param($stmt_del, 'i', $utilisateur_id);
-        mysqli_stmt_execute($stmt_del);
-        mysqli_stmt_close($stmt_del);
-    }
+    bioscope_reinitialiser_quiz_compte($db, $utilisateur_id);
 
     $stmt_ins = mysqli_prepare(
         $db,
@@ -469,15 +347,13 @@ function bioscope_enregistrer_reponses_quiz_compte(mysqli $db, int $utilisateur_
 
     foreach ($questions as $qq) {
         $qid = (int) $qq['id'];
-        $champ = 'q_' . $qid;
-        $choisie = $soumissions[$champ] ?? '';
+        $choisie = $soumissions['q_' . $qid] ?? '';
         if (in_array($choisie, ['a', 'b', 'c'], true)) {
             $ok = ($choisie === $qq['bonne_reponse']) ? 1 : 0;
             mysqli_stmt_bind_param($stmt_ins, 'iisi', $utilisateur_id, $qid, $choisie, $ok);
             mysqli_stmt_execute($stmt_ins);
         }
     }
-
     mysqli_stmt_close($stmt_ins);
     return true;
 }
@@ -486,8 +362,6 @@ function bioscope_reinitialiser_quiz_compte(mysqli $db, int $utilisateur_id): bo
     if ($utilisateur_id <= 0) {
         return false;
     }
-    bioscope_assurer_table_quiz_utilisateur($db);
-
     $stmt = mysqli_prepare($db, 'DELETE FROM quiz_reponses_utilisateur WHERE utilisateur_id = ?');
     if (!$stmt) {
         return false;
@@ -498,32 +372,10 @@ function bioscope_reinitialiser_quiz_compte(mysqli $db, int $utilisateur_id): bo
     return $ok;
 }
 
-function bioscope_assurer_table_revisions(mysqli $db): void {
-    mysqli_query(
-        $db,
-        "CREATE TABLE IF NOT EXISTS revisions_utilisateur (
-            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-            utilisateur_id INT UNSIGNED NOT NULL,
-            fiche_id INT UNSIGNED NOT NULL,
-            statut VARCHAR(30) NOT NULL DEFAULT 'À revoir',
-            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            UNIQUE KEY uq_user_fiche (utilisateur_id, fiche_id),
-            CONSTRAINT fk_rev_user
-                FOREIGN KEY (utilisateur_id) REFERENCES utilisateurs(id)
-                ON DELETE CASCADE ON UPDATE CASCADE,
-            CONSTRAINT fk_rev_fiche
-                FOREIGN KEY (fiche_id) REFERENCES fiches(id)
-                ON DELETE CASCADE ON UPDATE CASCADE
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-    );
-}
-
 function bioscope_get_revisions_utilisateur(mysqli $db, int $utilisateur_id): array {
     if ($utilisateur_id <= 0) {
         return [];
     }
-    bioscope_assurer_table_revisions($db);
-
     $revisions = [];
     $stmt = mysqli_prepare($db, 'SELECT fiche_id, statut FROM revisions_utilisateur WHERE utilisateur_id = ? ORDER BY id ASC');
     if ($stmt) {
@@ -545,8 +397,6 @@ function bioscope_ajouter_revision_compte(mysqli $db, int $utilisateur_id, int $
     if ($utilisateur_id <= 0 || $fiche_id <= 0) {
         return false;
     }
-    bioscope_assurer_table_revisions($db);
-
     $statut = 'À revoir';
     $stmt = mysqli_prepare(
         $db,
@@ -564,14 +414,9 @@ function bioscope_ajouter_revision_compte(mysqli $db, int $utilisateur_id, int $
 }
 
 function bioscope_modifier_revision_compte(mysqli $db, int $utilisateur_id, int $fiche_id, string $statut): bool {
-    if ($utilisateur_id <= 0 || $fiche_id <= 0) {
+    if ($utilisateur_id <= 0 || $fiche_id <= 0 || !in_array($statut, ['À revoir', 'Ok'], true)) {
         return false;
     }
-    if (!in_array($statut, ['À revoir', 'Ok'], true)) {
-        $statut = 'À revoir';
-    }
-    bioscope_assurer_table_revisions($db);
-
     $stmt = mysqli_prepare($db, 'UPDATE revisions_utilisateur SET statut = ? WHERE utilisateur_id = ? AND fiche_id = ?');
     if (!$stmt) {
         return false;
@@ -586,8 +431,6 @@ function bioscope_supprimer_revision_compte(mysqli $db, int $utilisateur_id, int
     if ($utilisateur_id <= 0 || $fiche_id <= 0) {
         return false;
     }
-    bioscope_assurer_table_revisions($db);
-
     $stmt = mysqli_prepare($db, 'DELETE FROM revisions_utilisateur WHERE utilisateur_id = ? AND fiche_id = ?');
     if (!$stmt) {
         return false;

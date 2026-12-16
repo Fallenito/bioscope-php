@@ -4,7 +4,6 @@ bioscope_demarrer_session();
 
 $db = bioscope_connect_db();
 $erreur_db = '';
-
 if (!$db) {
     $erreur_db = 'La base de données n\'est pas encore initialisée. Lancez d\'abord install.php.';
 }
@@ -19,10 +18,7 @@ $revisions_compte = ($db && $utilisateur_id > 0) ? bioscope_get_revisions_utilis
 $compteur_par_cat = [];
 foreach ($toutes_fiches as $tf) {
     $cid = (int) $tf['categorie_id'];
-    if (!isset($compteur_par_cat[$cid])) {
-        $compteur_par_cat[$cid] = 0;
-    }
-    $compteur_par_cat[$cid]++;
+    $compteur_par_cat[$cid] = ($compteur_par_cat[$cid] ?? 0) + 1;
 }
 
 if ($db) {
@@ -102,20 +98,17 @@ if ($db) {
         <section class="card">
             <h2><?= e($accueil_contenu['titre_etapes']) ?></h2>
             <p class="section-intro"><?= e($accueil_contenu['intro_etapes']) ?></p>
-
             <div class="pillars-grid">
                 <article class="pillar-card">
                     <span class="pillar-step">01</span>
                     <h3>Observer &amp; Comparer</h3>
                     <p>Chaque fiche associe une mesure scientifique précise (µm, mm, m) à une comparaison concrète et une anecdote marquante pour ancrer l'ordre de grandeur.</p>
                 </article>
-
                 <article class="pillar-card">
                     <span class="pillar-step">02</span>
                     <h3>Cibler ses révisions</h3>
                     <p>Ajoutez les notions à retravailler dans votre liste personnelle liée à votre compte et suivez votre progression (<em>À revoir</em> ou <em>Ok</em>).</p>
                 </article>
-
                 <article class="pillar-card">
                     <span class="pillar-step">03</span>
                     <h3>S'auto-évaluer</h3>
@@ -137,9 +130,9 @@ if ($db) {
                         <?php
                         $cid = (int) $cat['id'];
                         $nb = $compteur_par_cat[$cid] ?? 0;
-                        $est_masque = ($index >= $limite_initiale);
+                        $masque = ($index >= $limite_initiale) ? ' is-extra-domain is-hidden' : '';
                         ?>
-                        <article class="domain-card<?= $est_masque ? ' is-extra-domain is-hidden' : '' ?>">
+                        <article class="domain-card<?= $masque ?>">
                             <div>
                                 <span class="badge-echelle"><?= $nb ?> fiche<?= $nb > 1 ? 's' : '' ?></span>
                                 <h3><?= e($cat['nom']) ?></h3>
@@ -167,11 +160,7 @@ if ($db) {
                 <p><?= e($accueil_contenu['texte_cta']) ?></p>
             </div>
             <div class="actions-row">
-                <?php if ($utilisateur_id > 0): ?>
-                    <a href="compte.php" class="btn btn-primary">Accéder à mon profil</a>
-                <?php else: ?>
-                    <a href="compte.php" class="btn btn-primary">Créer un compte gratuitement</a>
-                <?php endif; ?>
+                <a href="compte.php" class="btn btn-primary"><?= $utilisateur_id > 0 ? 'Accéder à mon profil' : 'Créer un compte gratuitement' ?></a>
             </div>
         </section>
     </main>
@@ -194,9 +183,7 @@ if ($db) {
     <script>
         (function () {
             var btn = document.getElementById('toggle-domaines-btn');
-            if (!btn) {
-                return;
-            }
+            if (!btn) return;
             var extras = document.querySelectorAll('#domaines-grid .is-extra-domain');
             var restants = btn.getAttribute('data-restants') || extras.length;
             var ouvert = false;

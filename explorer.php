@@ -4,7 +4,6 @@ bioscope_demarrer_session();
 
 $db = bioscope_connect_db();
 $erreur_db = '';
-
 if (!$db) {
     $erreur_db = 'La base de données n\'est pas encore initialisée. Lancez d\'abord install.php.';
 }
@@ -18,20 +17,14 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['revision_actio
         exit;
     }
 
-    $r_action = $_POST['revision_action'];
     $fiche_id = (int) ($_POST['fiche_id'] ?? 0);
-
-    if ($r_action === 'ajouter' && $fiche_id > 0) {
+    if (($_POST['revision_action'] ?? '') === 'ajouter' && $fiche_id > 0) {
         bioscope_ajouter_revision_compte($db, $utilisateur_id, $fiche_id);
     }
 
-    $redirect = 'explorer.php';
-    if (!empty($_SERVER['QUERY_STRING'])) {
-        $redirect .= '?' . $_SERVER['QUERY_STRING'];
-    }
-    if ($fiche_id > 0) {
-        $redirect .= '#fiche-' . $fiche_id;
-    }
+    $redirect = 'explorer.php'
+        . (!empty($_SERVER['QUERY_STRING']) ? '?' . $_SERVER['QUERY_STRING'] : '')
+        . ($fiche_id > 0 ? '#fiche-' . $fiche_id : '');
     mysqli_close($db);
     header('Location: ' . $redirect);
     exit;
@@ -197,18 +190,13 @@ if ($db) {
 
     <script>
         (function () {
-            function surlignerFiche(id) {
-                var carte = document.getElementById(id);
-                if (!carte) {
-                    return;
-                }
-                carte.classList.remove('fiche-highlight');
-                void carte.offsetWidth;
-                carte.classList.add('fiche-highlight');
-            }
-
             if (window.location.hash && window.location.hash.indexOf('#fiche-') === 0) {
-                surlignerFiche(window.location.hash.slice(1));
+                var carte = document.getElementById(window.location.hash.slice(1));
+                if (carte) {
+                    carte.classList.remove('fiche-highlight');
+                    void carte.offsetWidth;
+                    carte.classList.add('fiche-highlight');
+                }
             }
         })();
     </script>
