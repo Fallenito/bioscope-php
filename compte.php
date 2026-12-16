@@ -136,6 +136,21 @@ if ($db && $_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $utilisateur_id = !empty($_SESSION['user_id']) ? (int) $_SESSION['user_id'] : 0;
+
+if ($db && $utilisateur_id > 0 && empty($_SESSION['email'])) {
+    $stmt_em = mysqli_prepare($db, 'SELECT email FROM utilisateurs WHERE id = ? LIMIT 1');
+    if ($stmt_em) {
+        mysqli_stmt_bind_param($stmt_em, 'i', $utilisateur_id);
+        mysqli_stmt_execute($stmt_em);
+        $res_em = mysqli_stmt_get_result($stmt_em);
+        if ($res_em && ($row_em = mysqli_fetch_assoc($res_em))) {
+            $_SESSION['email'] = $row_em['email'];
+            mysqli_free_result($res_em);
+        }
+        mysqli_stmt_close($stmt_em);
+    }
+}
+
 $revisions_compte = ($db && $utilisateur_id > 0) ? bioscope_get_revisions_utilisateur($db, $utilisateur_id) : [];
 
 if ($db) {
@@ -164,7 +179,7 @@ if ($db) {
                     <a href="reviser.php">Fiches à réviser (<?= count($revisions_compte) ?>)</a>
                 <?php endif; ?>
                 <a href="quiz.php">Mini-Quiz</a>
-                <a href="compte.php" class="active"><?= $utilisateur_id > 0 ? 'Mon compte (' . e($_SESSION['pseudo']) . ')' : 'Connexion / Inscription' ?></a>
+                <a href="compte.php" class="active"><?= $utilisateur_id > 0 ? 'Mon compte (' . e((string) ($_SESSION['pseudo'] ?? '')) . ')' : 'Connexion / Inscription' ?></a>
                 <?php if (($_SESSION['role'] ?? '') === 'admin'): ?>
                     <a href="admin.php">Administration</a>
                 <?php endif; ?>
@@ -192,9 +207,9 @@ if ($db) {
         <?php if ($utilisateur_id > 0): ?>
             <section class="card">
                 <h2>Profil connecté</h2>
-                <p><strong>Pseudo :</strong> <?= e($_SESSION['pseudo']) ?></p>
-                <p><strong>E-mail :</strong> <?= e($_SESSION['email']) ?></p>
-                <p><strong>Rôle :</strong> <?= e($_SESSION['role']) ?></p>
+                <p><strong>Pseudo :</strong> <?= e((string) ($_SESSION['pseudo'] ?? '')) ?></p>
+                <p><strong>E-mail :</strong> <?= e((string) ($_SESSION['email'] ?? '')) ?></p>
+                <p><strong>Rôle :</strong> <?= e((string) ($_SESSION['role'] ?? 'user')) ?></p>
                 <p><strong>Fiches à réviser enregistrées :</strong> <?= count($revisions_compte) ?> — <a href="reviser.php">Ouvrir ma liste</a></p>
 
                 <div class="actions-row">
