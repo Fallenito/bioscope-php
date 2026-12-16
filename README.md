@@ -18,6 +18,26 @@ Application web pédagogique en **PHP procédural (`mysqli`)** et **MySQL** perm
 3. Ouvrir `http://localhost/bioscope-php/install.php` dans le navigateur pour créer automatiquement la base `bioscope_db`, les tables et les données initiales.
 4. Accéder à l'application sur `http://localhost/bioscope-php/index.php`.
 
+## Autres installations locales (sans Laragon)
+
+### Option 1 : XAMPP ou WampServer (Windows / macOS / Linux)
+
+1. Copier le dossier `bioscope-php` dans le répertoire web du serveur :
+   - **XAMPP :** `C:\xampp\htdocs\bioscope-php` (ou `/opt/lampp/htdocs/bioscope-php` sous Linux)
+   - **WampServer :** `C:\wamp64\www\bioscope-php`
+2. Ouvrir le panneau de contrôle et démarrer **Apache** et **MySQL**.
+3. Vérifier si besoin les identifiants de connexion (hôte, utilisateur, mot de passe) et les paramètres SMTP dans `config.php`.
+4. Ouvrir `http://localhost/bioscope-php/install.php` dans le navigateur pour initialiser la base `bioscope_db` et les données de départ.
+5. Accéder à l'application sur `http://localhost/bioscope-php/index.php`.
+
+### Option 2 : Serveur intégré PHP + MySQL standalone
+
+1. S'assurer que **PHP** (avec l'extension `mysqli` activée) et **MySQL** sont installés et que le service MySQL est démarré.
+2. Vérifier la configuration de la base de données et de SMTP dans `config.php`.
+3. Dans un terminal, se placer à la racine du projet `bioscope-php` et lancer le serveur PHP :
+   ```bash
+   php -S localhost:8000
+
 ## Compte administrateur par défaut
 
 - **E-mail :** `admin@bioscope.local`
